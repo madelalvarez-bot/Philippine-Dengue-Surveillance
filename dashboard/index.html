@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Philippine Dengue Surveillance — Data Warehouse Analytics</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <script src="data.js"></script>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-2: #1e293b;
+      --border: #263244;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --teal: #14b8a6;
+      --cyan: #38bdf8;
+      --coral: #f97316;
+      --rose: #f43f5e;
+      --amber: #f59e0b;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      padding: 24px;
+    }
+    .container { max-width: 1380px; margin: 0 auto; }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 16px;
+      padding-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 24px;
+    }
+    header h1 { font-size: 1.65rem; font-weight: 700; letter-spacing: -0.02em; }
+    header p { color: var(--muted); font-size: 0.92rem; margin-top: 4px; }
+    .badge {
+      background: rgba(20, 184, 166, 0.14);
+      color: var(--teal);
+      border: 1px solid rgba(20, 184, 166, 0.35);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+    }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    .kpi {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+    }
+    .kpi .label { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi .value { font-size: 1.6rem; font-weight: 700; margin-top: 6px; color: var(--text); }
+    .kpi .sub { font-size: 0.78rem; color: var(--teal); margin-top: 4px; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(12, 1fr);
+      gap: 20px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+    }
+    .span-12 { grid-column: span 12; }
+    .span-7 { grid-column: span 7; }
+    .span-6 { grid-column: span 6; }
+    .span-5 { grid-column: span 5; }
+    @media (max-width: 1024px) {
+      .span-7, .span-6, .span-5 { grid-column: span 12; }
+    }
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .card-title { font-size: 1.05rem; font-weight: 600; }
+    .card-sub { font-size: 0.82rem; color: var(--muted); }
+    .filters { display: flex; gap: 6px; flex-wrap: wrap; }
+    .btn {
+      background: var(--surface-2);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      padding: 5px 12px;
+      border-radius: 8px;
+      font-size: 0.8rem;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .btn:hover { color: var(--text); border-color: var(--teal); }
+    .btn.active {
+      background: rgba(20, 184, 166, 0.18);
+      color: var(--teal);
+      border-color: var(--teal);
+      font-weight: 600;
+    }
+    .chart-wrap { position: relative; height: 340px; }
+    .chart-wrap.tall { height: 420px; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.86rem;
+      margin-top: 8px;
+    }
+    th, td {
+      text-align: left;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    th { color: var(--muted); font-weight: 600; font-size: 0.78rem; text-transform: uppercase; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    tr:hover td { background: rgba(255, 255, 255, 0.02); }
+    footer {
+      margin-top: 28px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.8rem;
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Philippine Dengue Surveillance &amp; Climate Analytics</h1>
+        <p>Galaxy Star Schema Warehouse (<code>dengue_etl_dw</code>) &bull; DOH (2016–2021) &amp; UPRI (2016–2025)</p>
+      </div>
+      <div class="badge" id="generated-badge">Loaded from MySQL DW</div>
+    </header>
+
+    <section class="kpis" id="kpi-row"></section>
+
+    <div class="grid">
+      <!-- Objective 1A: Regional Comparison -->
+      <div class="card span-7">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Regional Dengue Cases (2016–2021)</div>
+            <div class="card-sub">Objective 1: Filter by island group to compare affected regions</div>
+          </div>
+          <div class="filters" id="island-filters">
+            <button class="btn active" data-island="All">All</button>
+            <button class="btn" data-island="Luzon">Luzon</button>
+            <button class="btn" data-island="Visayas">Visayas</button>
+            <button class="btn" data-island="Mindanao">Mindanao</button>
+          </div>
+        </div>
+        <div class="chart-wrap tall"><canvas id="regionalChart"></canvas></div>
+      </div>
+
+      <!-- Objective 1B: Top 15 Localities -->
+      <div class="card span-5">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Top 15 Provinces &amp; Major Cities</div>
+            <div class="card-sub">Objective 1: Highest cumulative cases (2016–2021)</div>
+          </div>
+        </div>
+        <div class="chart-wrap tall"><canvas id="topLocsChart"></canvas></div>
+      </div>
+
+      <!-- Objective 2A: Quarterly Trends -->
+      <div class="card span-6">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Quarterly Dengue Trend (2016–2021)</div>
+            <div class="card-sub">Objective 2: Multi-year surge in 2019</div>
+          </div>
+        </div>
+        <div class="chart-wrap"><canvas id="quarterlyChart"></canvas></div>
+      </div>
+
+      <!-- Objective 2B: Epi-Week Seasonality -->
+      <div class="card span-6">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Seasonal Peak by Epidemiological Week</div>
+            <div class="card-sub">Objective 2: Average national weekly cases (Weeks 1–53)</div>
+          </div>
+        </div>
+        <div class="chart-wrap"><canvas id="epiWeekChart"></canvas></div>
+      </div>
+
+      <!-- Objective 3: City vs Province CFR -->
+      <div class="card span-5">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Case Fatality Rate: Cities vs. Provinces</div>
+            <div class="card-sub">Objective 3: Clean CFR (excludes zero-case, missing &amp; anomalous rows)</div>
+          </div>
+        </div>
+        <div class="chart-wrap" style="height: 220px;"><canvas id="cfrChart"></canvas></div>
+        <table id="cfr-table">
+          <thead>
+            <tr>
+              <th>Locality Type</th>
+              <th class="num">Valid Weeks</th>
+              <th class="num">Cases</th>
+              <th class="num">Deaths</th>
+              <th class="num">CFR %</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+
+      <!-- Objective 4: Climate & Severity Tiers -->
+      <div class="card span-7">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Meteorological Conditions by Severity Tier (2016–2025)</div>
+            <div class="card-sub">Objective 4: UPRI regional rainfall, temperature &amp; humidity vs. outbreak tier</div>
+          </div>
+        </div>
+        <div class="chart-wrap" style="height: 250px;"><canvas id="climateTierChart"></canvas></div>
+        <table id="climate-table">
+          <thead>
+            <tr>
+              <th>Severity Tier</th>
+              <th class="num">Region-Weeks</th>
+              <th class="num">Avg Cases</th>
+              <th class="num">Rainfall (mm)</th>
+              <th class="num">Temp (°C)</th>
+              <th class="num">Humidity</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+
+    <footer>
+      <span>Philippine Dengue Surveillance Data Warehouse &bull; Group 4 (BSIT)</span>
+      <span id="footer-ts"></span>
+    </footer>
+  </div>
+
+  <script>
+    const D = window.DENGUE_DATA;
+    const fmt = (n) => Number(n).toLocaleString('en-US');
+
+    Chart.defaults.color = '#94a3b8';
+    Chart.defaults.borderColor = '#263244';
+    Chart.defaults.font.family = "'Segoe UI', system-ui, sans-serif";
+
+    // Timestamp
+    document.getElementById('generated-badge').textContent = `MySQL DW • ${D.generated_at}`;
+    document.getElementById('footer-ts').textContent = `Data snapshot exported: ${D.generated_at}`;
+
+    // KPIs
+    const kpiData = [
+      { label: 'DOH Total Cases', value: fmt(D.kpi.total_doh_cases), sub: '2016–2021 Provincial/City' },
+      { label: 'DOH Reported Deaths', value: fmt(D.kpi.total_doh_deaths), sub: `Clean CFR: ${D.kpi.overall_cfr_pct}%` },
+      { label: 'Surveillance Fact Rows', value: fmt(D.kpi.doh_records), sub: `${D.kpi.localities} cities & provinces` },
+      { label: 'Climate Fact Rows', value: fmt(D.kpi.climate_records), sub: `${D.kpi.regions} regions (2016–2025)` }
+    ];
+    document.getElementById('kpi-row').innerHTML = kpiData.map(k => `
+      <div class="kpi">
+        <div class="label">${k.label}</div>
+        <div class="value">${k.value}</div>
+        <div class="sub">${k.sub}</div>
+      </div>
+    `).join('');
+
+    // 1A: Regional Chart with Island Filter
+    let regionalChart;
+    function renderRegional(island) {
+      const rows = island === 'All' ? D.regional : D.regional.filter(r => r.island_group === island);
+      const ctx = document.getElementById('regionalChart');
+      if (regionalChart) regionalChart.destroy();
+      regionalChart = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels: rows.map(r => `${r.region_code} (${r.clean_cfr_pct}% CFR)`),
+          datasets: [{
+            label: 'Total Dengue Cases',
+            data: rows.map(r => r.total_cases),
+            backgroundColor: '#14b8a6',
+            borderRadius: 6
+          }]
+        },
+        options: {
+          indexAxis: 'y',
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: { x: { grid: { color: '#1e293b' } }, y: { grid: { display: false } } }
+        }
+      });
+    }
+    renderRegional('All');
+    document.getElementById('island-filters').addEventListener('click', (e) => {
+      if (!e.target.matches('.btn')) return;
+      document.querySelectorAll('#island-filters .btn').forEach(b => b.classList.remove('active'));
+      e.target.classList.add('active');
+      renderRegional(e.target.dataset.island);
+    });
+
+    // 1B: Top 15 Localities
+    new Chart(document.getElementById('topLocsChart'), {
+      type: 'bar',
+      data: {
+        labels: D.top_localities.map(l => `${l.locality_name} (${l.region_code})`),
+        datasets: [{
+          label: 'Total Cases',
+          data: D.top_localities.map(l => l.total_cases),
+          backgroundColor: D.top_localities.map(l => l.locality_type === 'City' ? '#f97316' : '#38bdf8'),
+          borderRadius: 6
+        }]
+      },
+      options: {
+        indexAxis: 'y',
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              afterLabel: (ctx) => {
+                const row = D.top_localities[ctx.dataIndex];
+                return `Type: ${row.locality_type} | Deaths: ${fmt(row.total_deaths)}`;
+              }
+            }
+          }
+        },
+        scales: { x: { grid: { color: '#1e293b' } }, y: { grid: { display: false } } }
+      }
+    });
+
+    // 2A: Quarterly Trend
+    new Chart(document.getElementById('quarterlyChart'), {
+      type: 'line',
+      data: {
+        labels: D.quarterly.map(q => q.period),
+        datasets: [{
+          label: 'Quarterly Cases',
+          data: D.quarterly.map(q => q.total_cases),
+          borderColor: '#38bdf8',
+          backgroundColor: 'rgba(56, 189, 248, 0.15)',
+          fill: true,
+          tension: 0.3,
+          pointRadius: 3
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: { x: { grid: { display: false } }, y: { grid: { color: '#1e293b' } } }
+      }
+    });
+
+    // 2B: Epi-Week Seasonality
+    new Chart(document.getElementById('epiWeekChart'), {
+      type: 'bar',
+      data: {
+        labels: D.epi_weeks.map(w => `W${w.epi_week}`),
+        datasets: [{
+          label: 'Avg Weekly National Cases',
+          data: D.epi_weeks.map(w => w.avg_cases),
+          backgroundColor: D.epi_weeks.map(w => (w.epi_week >= 23 && w.epi_week <= 48) ? '#f97316' : '#334155'),
+          borderRadius: 3
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              afterLabel: (ctx) => `Peak Year Week: ${fmt(D.epi_weeks[ctx.dataIndex].max_cases)} cases`
+            }
+          }
+        },
+        scales: { x: { grid: { display: false } }, y: { grid: { color: '#1e293b' } } }
+      }
+    });
+
+    // 3: CFR by Locality Type
+    new Chart(document.getElementById('cfrChart'), {
+      type: 'bar',
+      data: {
+        labels: D.cfr_by_type.map(c => c.locality_type),
+        datasets: [{
+          label: 'Aggregate Clean CFR (%)',
+          data: D.cfr_by_type.map(c => c.aggregate_cfr_pct),
+          backgroundColor: ['#f43f5e', '#14b8a6'],
+          borderRadius: 8,
+          barThickness: 42
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: { y: { beginAtZero: true, grid: { color: '#1e293b' } }, x: { grid: { display: false } } }
+      }
+    });
+    document.querySelector('#cfr-table tbody').innerHTML = D.cfr_by_type.map(c => `
+      <tr>
+        <td><strong>${c.locality_type}</strong></td>
+        <td class="num">${fmt(c.valid_weeks)}</td>
+        <td class="num">${fmt(c.total_cases)}</td>
+        <td class="num">${fmt(c.total_deaths)}</td>
+        <td class="num">${c.aggregate_cfr_pct}%</td>
+      </tr>
+    `).join('');
+
+    // 4: Climate by Severity Tier
+    new Chart(document.getElementById('climateTierChart'), {
+      type: 'bar',
+      data: {
+        labels: D.severity_climate.map(s => s.tier_label),
+        datasets: [
+          {
+            label: 'Avg Weekly Rainfall (mm)',
+            data: D.severity_climate.map(s => s.avg_rainfall_mm),
+            backgroundColor: '#38bdf8',
+            borderRadius: 6,
+            yAxisID: 'y'
+          },
+          {
+            label: 'Avg Temperature (°C)',
+            data: D.severity_climate.map(s => s.avg_temp_c),
+            type: 'line',
+            borderColor: '#f59e0b',
+            backgroundColor: '#f59e0b',
+            tension: 0.25,
+            yAxisID: 'y1'
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          y: { position: 'left', title: { display: true, text: 'Rainfall (mm)' }, grid: { color: '#1e293b' } },
+          y1: { position: 'right', title: { display: true, text: 'Temp (°C)' }, grid: { display: false }, min: 20, max: 30 }
+        }
+      }
+    });
+    document.querySelector('#climate-table tbody').innerHTML = D.severity_climate.map(s => `
+      <tr>
+        <td><strong>${s.tier_label}</strong></td>
+        <td class="num">${fmt(s.region_weeks)}</td>
+        <td class="num">${fmt(s.avg_cases)}</td>
+        <td class="num">${s.avg_rainfall_mm}</td>
+        <td class="num">${s.avg_temp_c}</td>
+        <td class="num">${s.avg_humidity}</td>
+      </tr>
+    `).join('');
+  </script>
+</body>
+</html>
