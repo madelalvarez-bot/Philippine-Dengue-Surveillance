@@ -1,14 +1,11 @@
--- ============================================================================
--- 04_load_raw.sql
--- Database: dengue_raw_dataset
--- Purpose : Bulk-load both raw CSV files into dengue_raw_dataset
--- Run with: mysql --local-infile=1 -u root < sql/04_load_raw.sql
--- ============================================================================
+-- Copy this file to 04_load_raw.sql and update the CSV paths for your computer.
+-- Run from the repository root with:
+-- mysql --local-infile=1 -u root -p < sql/04_load_raw.sql
 
 USE dengue_raw_dataset;
 
 TRUNCATE TABLE raw_doh_dengue;
-LOAD DATA LOCAL INFILE 'C:/Users/Welmar/Documents/Dengue/Philippine-Dengue-Surveillance/doh-epi-dengue-data-2016-2021 (3).csv'
+LOAD DATA LOCAL INFILE 'doh-epi-dengue-data-2016-2021 (3).csv'
 INTO TABLE raw_doh_dengue
 CHARACTER SET utf8mb4
 FIELDS TERMINATED BY ','
@@ -18,7 +15,7 @@ IGNORE 1 LINES
 (loc, cases, deaths, report_date, region);
 
 TRUNCATE TABLE raw_upri_regional_climate;
-LOAD DATA LOCAL INFILE 'C:/Users/Welmar/Documents/Dengue/Philippine-Dengue-Surveillance/data/upri_regional_dengue_climate.csv'
+LOAD DATA LOCAL INFILE 'data/upri_regional_dengue_climate.csv'
 INTO TABLE raw_upri_regional_climate
 CHARACTER SET utf8mb4
 FIELDS TERMINATED BY ','

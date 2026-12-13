@@ -722,14 +722,14 @@ $chartPayload = [
         <?php endif; ?>
       </div>
 
-      <!-- 7. Regional Rainfall & Dengue Cases Over Time (2016-2025) -->
+      <!-- 7. Regional Rainfall & Dengue Cases Over Time (2016-2025)
       <div class="card span-12">
         <div class="card-title">7. Regional Rainfall vs. Dengue Cases Over Time (2016–2025)</div>
         <div class="card-sub">
           Quarterly regional cases alongside average weekly rainfall for <?= $spotlightWeatherRegion !== 'All' ? htmlspecialchars($spotlightWeatherRegion) : ($selectedIsland !== 'All' ? htmlspecialchars($selectedIsland) : 'All Regions') ?> (excluding 2020–2021 gap in UPRI dataset)
         </div>
         <div class="chart-wrap"><canvas id="climateTrendChart"></canvas></div>
-      </div>
+      </div> -->
     </div>
 
     <footer>

@@ -58,7 +58,7 @@ ORDER BY dd.year_number, dd.quarter_number;
 -- Objective 2B: Seasonal outbreak peaks by epidemiological week & month
 -- ============================================================================
 SELECT
-    dd.epi_week,
+    weekly_totals.epi_week,
     ROUND(AVG(weekly_totals.week_cases), 1) AS avg_national_weekly_cases,
     MAX(weekly_totals.week_cases) AS peak_national_weekly_cases
 FROM (
@@ -70,10 +70,7 @@ FROM (
     JOIN dim_date dd ON dd.date_key = f.date_key
     GROUP BY dd.year_number, dd.epi_week
 ) weekly_totals
-JOIN dim_date dd
-    ON dd.year_number = weekly_totals.year_number
-   AND dd.epi_week = weekly_totals.epi_week
-GROUP BY dd.epi_week
+GROUP BY weekly_totals.epi_week
 ORDER BY avg_national_weekly_cases DESC
 LIMIT 15;
 

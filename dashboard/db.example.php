@@ -1,12 +1,10 @@
 <?php
-// ============================================================================
-// db.php - Live PDO connection to XAMPP MySQL (dengue_etl_dw)
-// ============================================================================
-$DB_HOST = '127.0.0.1';
-$DB_PORT = '3306';
-$DB_NAME = 'dengue_etl_dw';
-$DB_USER = 'root';
-$DB_PASS = '';
+// Copy this file to db.php and configure your local MySQL credentials.
+$DB_HOST = getenv('DENGUE_DB_HOST') ?: '127.0.0.1';
+$DB_PORT = getenv('DENGUE_DB_PORT') ?: '3306';
+$DB_NAME = getenv('DENGUE_DB_NAME') ?: 'dengue_etl_dw';
+$DB_USER = getenv('DENGUE_DB_USER') ?: 'root';
+$DB_PASS = getenv('DENGUE_DB_PASS') ?: '';
 
 try {
     $pdo = new PDO(

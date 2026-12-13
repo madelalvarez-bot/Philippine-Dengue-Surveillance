@@ -553,7 +553,7 @@
                       },
                       {
                           "epi_week":  32,
-                          "avg_cases":  11497.5,
+                          "avg_cases":  10032.0,
                           "max_cases":  23508
                       },
                       {
