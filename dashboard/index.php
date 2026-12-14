@@ -14,8 +14,13 @@ if (!in_array($selectedYear, $allowedYears, true)) {
     $selectedYear = 'All';
 }
 
+$selectedWeek = $_GET['week'] ?? 'All';
+if ($selectedWeek !== 'All' && (!ctype_digit((string)$selectedWeek) || (int)$selectedWeek < 1 || (int)$selectedWeek > 53)) {
+    $selectedWeek = 'All';
+}
+
 $granularity = $_GET['granularity'] ?? 'quarter';
-if (!in_array($granularity, ['year', 'quarter', 'month'], true)) {
+if (!in_array($granularity, ['year', 'quarter', 'month', 'week'], true)) {
     $granularity = 'quarter';
 }
 
@@ -84,6 +89,10 @@ if ($selectedYear !== 'All') {
     $dohWhere[] = 'dd.year_number = :yr';
     $dohParams[':yr'] = (int)$selectedYear;
 }
+if ($selectedWeek !== 'All') {
+    $dohWhere[] = 'dd.epi_week = :wk';
+    $dohParams[':wk'] = (int)$selectedWeek;
+}
 if ($cleanOnly) {
     $dohWhere[] = 'f.deaths_exceed_cases_flag = 0';
 }
@@ -145,6 +154,14 @@ if ($spotlightWeatherRegion !== 'All') {
 }
 $spotClimSql = 'WHERE ' . implode(' AND ', $spotClimWhere);
 
+$spotWeatherWhere = $spotClimWhere;
+$spotWeatherParams = $spotClimParams;
+if ($selectedWeek !== 'All') {
+    $spotWeatherWhere[] = 'dd.epi_week = :wk';
+    $spotWeatherParams[':wk'] = (int)$selectedWeek;
+}
+$spotWeatherSql = 'WHERE ' . implode(' AND ', $spotWeatherWhere);
+
 $spotWeatherStmt = $pdo->prepare("
     SELECT
         ROUND(AVG(fc.rainfall_mm), 1) AS avg_rain,
@@ -152,9 +169,10 @@ $spotWeatherStmt = $pdo->prepare("
         ROUND(AVG(fc.specific_humidity), 1) AS avg_humidity
     FROM fact_regional_dengue_climate fc
     JOIN dim_region dr ON dr.region_key = fc.region_key
-    $spotClimSql
+    JOIN dim_date dd ON dd.date_key = fc.date_key
+    $spotWeatherSql
 ");
-$spotWeatherStmt->execute($spotClimParams);
+$spotWeatherStmt->execute($spotWeatherParams);
 $spotWeather = $spotWeatherStmt->fetch();
 
 // 5. Objective 1A: Regional comparison
@@ -194,13 +212,16 @@ $locStmt = $pdo->prepare("
 $locStmt->execute($dohParams);
 $topLocalities = $locStmt->fetchAll();
 
-// 7. Objective 2A: Time Trend (Yearly / Quarterly / Monthly)
+// 7. Objective 2A: Time Trend (Yearly / Quarterly / Monthly / Weekly)
 if ($granularity === 'year') {
     $timeSelect = "CAST(dd.year_number AS CHAR) AS period, dd.year_number AS sort1, 1 AS sort2";
     $timeGroup = "dd.year_number";
 } elseif ($granularity === 'month') {
     $timeSelect = "CONCAT(LEFT(dd.month_name, 3), ' ', dd.year_number) AS period, dd.year_number AS sort1, dd.month_number AS sort2";
     $timeGroup = "dd.year_number, dd.month_number, dd.month_name";
+} elseif ($granularity === 'week') {
+    $timeSelect = "CONCAT(dd.year_number, ' W', LPAD(dd.epi_week, 2, '0')) AS period, dd.year_number AS sort1, dd.epi_week AS sort2";
+    $timeGroup = "dd.year_number, dd.epi_week";
 } else {
     $timeSelect = "CONCAT(dd.year_number, ' Q', dd.quarter_number) AS period, dd.year_number AS sort1, dd.quarter_number AS sort2";
     $timeGroup = "dd.year_number, dd.quarter_number";
@@ -276,22 +297,6 @@ $climStmt = $pdo->prepare("
 $climStmt->execute($spotClimParams);
 $severityClimate = $climStmt->fetchAll();
 
-// 11. Objective 4B: Regional Rainfall & Dengue Cases Over Time (2016-2025)
-$climTrendStmt = $pdo->prepare("
-    SELECT
-        CONCAT(dd.year_number, ' Q', dd.quarter_number) AS period,
-        SUM(fc.regional_dengue_cases) AS total_cases,
-        ROUND(AVG(fc.rainfall_mm), 1) AS avg_rainfall_mm
-    FROM fact_regional_dengue_climate fc
-    JOIN dim_date dd ON dd.date_key = fc.date_key
-    JOIN dim_region dr ON dr.region_key = fc.region_key
-    $spotClimSql
-    GROUP BY dd.year_number, dd.quarter_number
-    ORDER BY dd.year_number, dd.quarter_number
-");
-$climTrendStmt->execute($spotClimParams);
-$climateTrend = $climTrendStmt->fetchAll();
-
 // Build plain-English takeaways & Spotlight title
 $spotlightTitle = 'Nationwide Summary';
 if ($selectedLocation !== 'All') {
@@ -326,7 +331,6 @@ $chartPayload = [
     'epi_weeks' => $epiWeeks,
     'cfr_by_type' => $cfrByType,
     'severity_climate' => $severityClimate,
-    'climate_trend' => $climateTrend,
 ];
 ?>
 <!DOCTYPE html>
@@ -338,26 +342,40 @@ $chartPayload = [
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
   <style>
     :root {
+      color-scheme: dark;
+      --font-sans: 'Segoe UI', system-ui, -apple-system, sans-serif;
       --bg: #0f172a;
       --surface: #1e293b;
       --surface-2: #0f172a;
+      --surface-3: #131c2e;
       --border: #334155;
+      --border-hover: #475569;
       --text: #f8fafc;
       --muted: #cbd5e1;
       --subtle: #94a3b8;
       --teal: #2dd4bf;
+      --teal-tint: rgba(45, 212, 191, 0.14);
+      --teal-border: rgba(45, 212, 191, 0.38);
       --blue: #38bdf8;
+      --blue-tint: rgba(56, 189, 248, 0.08);
+      --blue-border: rgba(56, 189, 248, 0.28);
       --orange: #fb923c;
       --rose: #fb7185;
       --amber: #fbbf24;
+      --slate-bar: #475569;
     }
+    ::selection { background: var(--teal-tint); color: var(--text); }
     * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { overflow-x: clip; }
     body {
-      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      font-family: var(--font-sans);
       background: var(--bg);
       color: var(--text);
       line-height: 1.55;
       padding: 24px;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; animation: none !important; }
     }
     .container { max-width: 1340px; margin: 0 auto; }
     header {
@@ -368,52 +386,105 @@ $chartPayload = [
       gap: 14px;
       margin-bottom: 18px;
     }
-    header h1 { font-size: 1.7rem; font-weight: 700; }
+    header h1 { font-size: 1.7rem; font-weight: 700; letter-spacing: -0.02em; text-wrap: balance; overflow-wrap: break-word; min-width: 0; }
     header p { color: var(--muted); font-size: 0.94rem; margin-top: 3px; }
     .badge {
-      background: rgba(45, 212, 191, 0.14);
+      background: var(--teal-tint);
       color: var(--teal);
-      border: 1px solid rgba(45, 212, 191, 0.4);
+      border: 1px solid var(--teal-border);
       padding: 6px 14px;
       border-radius: 999px;
       font-size: 0.82rem;
       font-weight: 600;
     }
     .filter-bar {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 14px;
-      align-items: center;
+      display: grid;
+      grid-template-columns: repeat(12, 1fr);
+      gap: 14px 16px;
+      align-items: end;
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 12px;
-      padding: 14px 18px;
+      padding: 16px 18px;
       margin-bottom: 18px;
     }
-    .filter-group { display: flex; align-items: center; gap: 7px; }
-    .filter-group label { color: var(--muted); font-size: 0.84rem; font-weight: 600; }
-    select, .reset-link {
+    .filter-group {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      grid-column: span 3;
+    }
+    .filter-group.wide { grid-column: span 6; }
+    .filter-group.md { grid-column: span 4; }
+    .filter-group.sm { grid-column: span 2; }
+    @media (max-width: 1024px) {
+      .filter-group, .filter-group.wide, .filter-group.md, .filter-group.sm { grid-column: span 6; }
+    }
+    @media (max-width: 640px) {
+      .filter-group, .filter-group.wide, .filter-group.md, .filter-group.sm { grid-column: span 12; }
+      .combo-row { flex-direction: column; }
+      .combo-row input { flex: 0 0 auto; width: 100%; height: 36px; }
+    }
+    .filter-group label {
+      color: var(--subtle);
+      font-size: 0.8rem;
+      font-weight: 600;
+    }
+    .combo-row { display: flex; gap: 8px; }
+    .combo-row input[type="text"] { flex: 0 0 auto; width: 170px; }
+    .combo-row select { flex: 1; min-width: 0; }
+    @media (max-width: 640px) {
+      .combo-row { flex-direction: column; }
+      .combo-row input[type="text"] { width: 100%; }
+    }
+    select, input[type="text"], .reset-link {
       background: var(--surface-2);
       color: var(--text);
       border: 1px solid var(--border);
-      padding: 6px 10px;
+      padding: 8px 10px;
       border-radius: 8px;
       font-size: 0.85rem;
-      cursor: pointer;
+      height: 36px;
+      width: 100%;
+      transition: border-color 0.15s ease;
     }
+    select:hover, input[type="text"]:hover { border-color: var(--border-hover); }
+    select:focus-visible, input[type="text"]:focus-visible, input[type="checkbox"]:focus-visible, .reset-link:focus-visible {
+      outline: 2px solid var(--teal);
+      outline-offset: 2px;
+    }
+    input[type="checkbox"] { accent-color: var(--teal); width: 16px; height: 16px; cursor: pointer; }
+    select { cursor: pointer; }
+    .filter-actions {
+      grid-column: span 6;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      height: 36px;
+    }
+    @media (max-width: 1024px) { .filter-actions { grid-column: span 12; } }
     .check-label {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 8px;
       color: var(--muted);
       font-size: 0.84rem;
       cursor: pointer;
     }
-    .reset-link { text-decoration: none; color: var(--subtle); margin-left: auto; }
+    .reset-link {
+      width: auto;
+      display: inline-flex;
+      align-items: center;
+      text-decoration: none;
+      color: var(--subtle);
+      padding: 0 14px;
+      white-space: nowrap;
+    }
     .reset-link:hover { color: var(--text); border-color: var(--teal); }
     .spotlight {
-      background: linear-gradient(135deg, rgba(45, 212, 191, 0.08), rgba(56, 189, 248, 0.08));
-      border: 1px solid rgba(45, 212, 191, 0.35);
+      background: linear-gradient(135deg, var(--teal-tint), var(--blue-tint));
+      border: 1px solid var(--teal-border);
       border-radius: 14px;
       padding: 18px 20px;
       margin-bottom: 20px;
@@ -431,16 +502,18 @@ $chartPayload = [
     .spot-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
-      gap: 12px;
-    }
-    .spot-item {
-      background: rgba(15, 23, 42, 0.65);
+      gap: 1px;
+      background: var(--border);
       border: 1px solid var(--border);
       border-radius: 10px;
-      padding: 12px 14px;
+      overflow: hidden;
+    }
+    .spot-item {
+      background: var(--surface-3);
+      padding: 13px 15px;
     }
     .spot-item .label { font-size: 0.78rem; color: var(--subtle); font-weight: 600; }
-    .spot-item .val { font-size: 1.4rem; font-weight: 700; margin-top: 4px; }
+    .spot-item .val { font-size: 1.4rem; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
     .spot-item .hint { font-size: 0.76rem; color: var(--muted); margin-top: 2px; }
     .dq-strip {
       margin-top: 12px;
@@ -468,20 +541,30 @@ $chartPayload = [
     .card-title { font-size: 1.06rem; font-weight: 700; }
     .card-sub { font-size: 0.85rem; color: var(--subtle); margin-top: 2px; margin-bottom: 14px; }
     .chart-wrap { position: relative; height: 290px; }
-    .chart-wrap.tall { height: 370px; }
+    .chart-wrap.tall { height: 430px; }
+    .empty-state {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 100%;
+      color: var(--subtle);
+      font-size: 0.9rem;
+      text-align: center;
+      padding: 20px;
+    }
     .takeaway {
       margin-top: 14px;
       padding: 10px 14px;
-      background: rgba(56, 189, 248, 0.08);
-      border-left: 3px solid var(--blue);
-      border-radius: 6px;
+      background: var(--blue-tint);
+      border: 1px solid var(--blue-border);
+      border-radius: 8px;
       font-size: 0.87rem;
       color: var(--muted);
     }
     .takeaway strong { color: var(--text); }
     table { width: 100%; border-collapse: collapse; font-size: 0.85rem; margin-top: 12px; }
     th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
-    th { color: var(--subtle); font-size: 0.76rem; text-transform: uppercase; }
+    th { color: var(--subtle); font-size: 0.8rem; font-weight: 600; }
     td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
     footer {
       margin-top: 26px;
@@ -503,12 +586,12 @@ $chartPayload = [
         <h1>Philippine Dengue Surveillance Summary</h1>
         <p>Explore dengue cases, deaths, outbreak hotspots, and weather conditions by region, city, or province</p>
       </div>
-      <div class="badge">Live Data • Connected to MySQL</div>
+      <div class="badge">Live MySQL</div>
     </header>
 
     <form class="filter-bar" method="get">
-      <div class="filter-group">
-        <label for="island">Island:</label>
+      <div class="filter-group sm">
+        <label for="island">Island Group</label>
         <select name="island" id="island" onchange="this.form.submit()">
           <?php foreach ($allowedIslands as $isl): ?>
             <option value="<?= htmlspecialchars($isl) ?>" <?= $selectedIsland === $isl ? 'selected' : '' ?>>
@@ -517,8 +600,8 @@ $chartPayload = [
           <?php endforeach; ?>
         </select>
       </div>
-      <div class="filter-group">
-        <label for="region">Region:</label>
+      <div class="filter-group md">
+        <label for="region">Region</label>
         <select name="region" id="region" onchange="this.form.submit()">
           <option value="All">All Regions</option>
           <?php foreach ($regionOptions as $r): ?>
@@ -528,41 +611,58 @@ $chartPayload = [
           <?php endforeach; ?>
         </select>
       </div>
-      <div class="filter-group">
-        <label for="locationSearch">City / Province:</label>
-        <input type="text" id="locationSearch" placeholder="Search city/province..." autocomplete="off" style="background:var(--surface-2);color:var(--text);border:1px solid var(--border);padding:6px 10px;border-radius:8px;font-size:0.85rem;width:165px;" />
-        <select name="location" id="location" onchange="this.form.submit()">
-          <option value="All">All Cities &amp; Provinces</option>
-          <?php foreach ($locationOptions as $loc): ?>
-            <option value="<?= htmlspecialchars($loc['locality_name']) ?>" <?= $selectedLocation === $loc['locality_name'] ? 'selected' : '' ?>>
-              <?= htmlspecialchars($loc['locality_name'] . ' (' . $loc['locality_type'] . ')') ?>
-            </option>
-          <?php endforeach; ?>
-        </select>
+      <div class="filter-group wide">
+        <label for="locationSearch">City or Province</label>
+        <div class="combo-row">
+          <input type="text" id="locationSearch" placeholder="Type to search..." autocomplete="off" />
+          <select name="location" id="location" onchange="this.form.submit()">
+            <option value="All">All Cities &amp; Provinces</option>
+            <?php foreach ($locationOptions as $loc): ?>
+              <option value="<?= htmlspecialchars($loc['locality_name']) ?>" <?= $selectedLocation === $loc['locality_name'] ? 'selected' : '' ?>>
+                <?= htmlspecialchars($loc['locality_name'] . ' (' . $loc['locality_type'] . ')') ?>
+              </option>
+            <?php endforeach; ?>
+          </select>
+        </div>
       </div>
-      <div class="filter-group">
-        <label for="year">Year:</label>
+
+      <div class="filter-group sm">
+        <label for="year">Year</label>
         <select name="year" id="year" onchange="this.form.submit()">
           <?php foreach ($allowedYears as $yr): ?>
             <option value="<?= htmlspecialchars($yr) ?>" <?= $selectedYear === $yr ? 'selected' : '' ?>>
-              <?= $yr === 'All' ? 'All Years (2016–2021)' : htmlspecialchars($yr) ?>
+              <?= $yr === 'All' ? 'All (2016–2021)' : htmlspecialchars($yr) ?>
             </option>
           <?php endforeach; ?>
         </select>
       </div>
-      <div class="filter-group">
-        <label for="granularity">Trend By:</label>
+      <div class="filter-group sm">
+        <label for="week">Week</label>
+        <select name="week" id="week" onchange="this.form.submit()">
+          <option value="All">All Weeks</option>
+          <?php for ($w = 1; $w <= 53; $w++): ?>
+            <option value="<?= $w ?>" <?= ((string)$selectedWeek === (string)$w) ? 'selected' : '' ?>>
+              Week <?= $w ?>
+            </option>
+          <?php endfor; ?>
+        </select>
+      </div>
+      <div class="filter-group sm">
+        <label for="granularity">Chart #3 Timeline</label>
         <select name="granularity" id="granularity" onchange="this.form.submit()">
           <option value="year" <?= $granularity === 'year' ? 'selected' : '' ?>>Yearly</option>
           <option value="quarter" <?= $granularity === 'quarter' ? 'selected' : '' ?>>Quarterly</option>
           <option value="month" <?= $granularity === 'month' ? 'selected' : '' ?>>Monthly</option>
+          <option value="week" <?= $granularity === 'week' ? 'selected' : '' ?>>Weekly</option>
         </select>
       </div>
-      <label class="check-label">
-        <input type="checkbox" name="clean_only" value="1" <?= $cleanOnly ? 'checked' : '' ?> onchange="this.form.submit()" />
-        Clean records only (exclude deaths &gt; cases)
-      </label>
-      <a href="index.php" class="reset-link">Reset</a>
+      <div class="filter-actions">
+        <label class="check-label">
+          <input type="checkbox" name="clean_only" value="1" <?= $cleanOnly ? 'checked' : '' ?> onchange="this.form.submit()" />
+          Show verified records only (exclude deaths &gt; cases)
+        </label>
+        <a href="index.php" class="reset-link">Reset Filters</a>
+      </div>
     </form>
 
     <!-- Area Spotlight -->
@@ -573,7 +673,7 @@ $chartPayload = [
           <?php if ($selectedLocation !== 'All'): ?>
             Cases &amp; deaths are for <strong><?= htmlspecialchars($selectedLocation) ?></strong>; weather is measured at the regional level (<?= htmlspecialchars($spotlightWeatherRegion) ?>, 2016–2025).
           <?php else: ?>
-            Cases &amp; deaths from DOH (<?= $selectedYear === 'All' ? '2016–2021' : htmlspecialchars($selectedYear) ?>) &bull; Weather from UPRI (2016–2025)
+            Cases &amp; deaths from DOH (<?= $selectedYear === 'All' ? '2016–2021' : htmlspecialchars($selectedYear) ?>), weather from UPRI (2016–2025)
           <?php endif; ?>
         </span>
       </div>
@@ -581,7 +681,7 @@ $chartPayload = [
         <div class="spot-item">
           <div class="label">Total Dengue Cases</div>
           <div class="val"><?= number_format((int)$kpi['total_doh_cases']) ?></div>
-          <div class="hint"><?= (int)$kpi['active_localities'] ?> area(s) &bull; <?= (int)$kpi['active_regions'] ?> region(s)</div>
+          <div class="hint"><?= (int)$kpi['active_localities'] ?> area(s) across <?= (int)$kpi['active_regions'] ?> region(s)</div>
         </div>
         <div class="spot-item">
           <div class="label">Reported Deaths</div>
@@ -622,7 +722,13 @@ $chartPayload = [
       <div class="card span-7">
         <div class="card-title">1. Which Regions Had the Most Cases?</div>
         <div class="card-sub">Total reported dengue cases by region (2016–2021)</div>
-        <div class="chart-wrap tall"><canvas id="regionalChart"></canvas></div>
+        <div class="chart-wrap tall">
+          <?php if (empty($regional)): ?>
+            <div class="empty-state">No surveillance records match your current filters. Try resetting Year or Week.</div>
+          <?php else: ?>
+            <canvas id="regionalChart"></canvas>
+          <?php endif; ?>
+        </div>
         <?php if ($topRegion): ?>
           <div class="takeaway">
             <strong>Key Takeaway:</strong> <strong><?= htmlspecialchars($topRegion['region_name']) ?> (<?= htmlspecialchars($topRegion['region_code']) ?>)</strong> recorded the most cases at <strong><?= number_format((int)$topRegion['total_cases']) ?></strong>.
@@ -632,8 +738,14 @@ $chartPayload = [
 
       <div class="card span-5">
         <div class="card-title">2. Hardest-Hit Cities &amp; Provinces</div>
-        <div class="card-sub">Top 15 areas &bull; Orange = City, Blue = Province</div>
-        <div class="chart-wrap tall"><canvas id="topLocsChart"></canvas></div>
+        <div class="card-sub">Top 15 areas (Orange = City, Blue = Province)</div>
+        <div class="chart-wrap tall">
+          <?php if (empty($topLocalities)): ?>
+            <div class="empty-state">No city or province records match your current filters.</div>
+          <?php else: ?>
+            <canvas id="topLocsChart"></canvas>
+          <?php endif; ?>
+        </div>
         <?php if ($topLoc): ?>
           <div class="takeaway">
             <strong>Key Takeaway:</strong> <strong><?= htmlspecialchars($topLoc['locality_name']) ?></strong> led with <strong><?= number_format((int)$topLoc['total_cases']) ?></strong> cases and <strong><?= number_format((int)$topLoc['critical_weeks']) ?></strong> critical outbreak weeks (200+ cases/week).
@@ -643,8 +755,14 @@ $chartPayload = [
 
       <div class="card span-6">
         <div class="card-title">3. How Did Cases Change Over Time?</div>
-        <div class="card-sub">Dengue cases grouped <?= $granularity === 'year' ? 'by year' : ($granularity === 'month' ? 'by month' : 'every 3 months') ?></div>
-        <div class="chart-wrap"><canvas id="trendChart"></canvas></div>
+        <div class="card-sub">Dengue cases grouped <?= $granularity === 'year' ? 'by year' : ($granularity === 'month' ? 'by month' : ($granularity === 'week' ? 'by week' : 'every 3 months')) ?></div>
+        <div class="chart-wrap">
+          <?php if (empty($timeTrend)): ?>
+            <div class="empty-state">No timeline data for the selected filters.</div>
+          <?php else: ?>
+            <canvas id="trendChart"></canvas>
+          <?php endif; ?>
+        </div>
         <?php if ($peakPeriod): ?>
           <div class="takeaway">
             <strong>Key Takeaway:</strong> The largest surge occurred in <strong><?= htmlspecialchars($peakPeriod['period']) ?></strong> with <strong><?= number_format((int)$peakPeriod['total_cases']) ?></strong> cases.
@@ -654,7 +772,7 @@ $chartPayload = [
 
       <div class="card span-6">
         <div class="card-title">4. What Time of Year Do Cases Peak?</div>
-        <div class="card-sub">Average weekly cases from Week 1 (Jan) to Week 53 (Dec) &bull; Orange = Rainy season</div>
+        <div class="card-sub">Average weekly cases from Week 1 (Jan) to Week 53 (Dec); orange bars mark rainy season</div>
         <div class="chart-wrap"><canvas id="epiWeekChart"></canvas></div>
         <?php if ($peakWeek): ?>
           <div class="takeaway">
@@ -721,19 +839,10 @@ $chartPayload = [
           </div>
         <?php endif; ?>
       </div>
-
-      <!-- 7. Regional Rainfall & Dengue Cases Over Time (2016-2025) -->
-      <div class="card span-12">
-        <div class="card-title">7. Regional Rainfall vs. Dengue Cases Over Time (2016–2025)</div>
-        <div class="card-sub">
-          Quarterly regional cases alongside average weekly rainfall for <?= $spotlightWeatherRegion !== 'All' ? htmlspecialchars($spotlightWeatherRegion) : ($selectedIsland !== 'All' ? htmlspecialchars($selectedIsland) : 'All Regions') ?> (excluding 2020–2021 gap in UPRI dataset)
-        </div>
-        <div class="chart-wrap"><canvas id="climateTrendChart"></canvas></div>
-      </div>
     </div>
 
     <footer>
-      <span>Philippine Dengue Surveillance &amp; Climate Analytics &bull; Group 4 (BSIT)</span>
+      <span>Philippine Dengue Surveillance &amp; Climate Analytics (Group 4, BSIT)</span>
       <span>Data sources: DOH Epidemiology Bureau (2016–2021) &amp; UPRI (2016–2025)</span>
     </footer>
   </div>
@@ -780,42 +889,50 @@ $chartPayload = [
 
     const D = <?= json_encode($chartPayload, JSON_NUMERIC_CHECK) ?>;
 
-    Chart.defaults.color = '#cbd5e1';
-    Chart.defaults.borderColor = '#334155';
-    Chart.defaults.font.family = "'Segoe UI', system-ui, sans-serif";
+    const css = getComputedStyle(document.documentElement);
+    const tok = (name) => css.getPropertyValue(name).trim();
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    new Chart(document.getElementById('regionalChart'), {
+    Chart.defaults.color = tok('--muted');
+    Chart.defaults.borderColor = tok('--border');
+    Chart.defaults.font.family = tok('--font-sans');
+    if (reduceMotion) Chart.defaults.animation = false;
+
+    const regEl = document.getElementById('regionalChart');
+    if (regEl) new Chart(regEl, {
       type: 'bar',
       data: {
         labels: D.regional.map(r => `${r.region_name} (${r.region_code})`),
-        datasets: [{ label: 'Cases', data: D.regional.map(r => r.total_cases), backgroundColor: '#2dd4bf', borderRadius: 6 }]
+        datasets: [{ label: 'Cases', data: D.regional.map(r => r.total_cases), backgroundColor: tok('--teal'), borderRadius: 6 }]
       },
       options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
     });
 
-    new Chart(document.getElementById('topLocsChart'), {
+    const locEl = document.getElementById('topLocsChart');
+    if (locEl) new Chart(locEl, {
       type: 'bar',
       data: {
         labels: D.top_localities.map(l => `${l.locality_name} (${l.critical_weeks} crit wks)`),
         datasets: [{
           label: 'Cases',
           data: D.top_localities.map(l => l.total_cases),
-          backgroundColor: D.top_localities.map(l => l.locality_type === 'City' ? '#fb923c' : '#38bdf8'),
+          backgroundColor: D.top_localities.map(l => l.locality_type === 'City' ? tok('--orange') : tok('--blue')),
           borderRadius: 6
         }]
       },
       options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
     });
 
-    new Chart(document.getElementById('trendChart'), {
+    const trendEl = document.getElementById('trendChart');
+    if (trendEl) new Chart(trendEl, {
       type: 'line',
       data: {
         labels: D.time_trend.map(t => t.period),
         datasets: [{
           label: 'Cases',
           data: D.time_trend.map(t => t.total_cases),
-          borderColor: '#38bdf8',
-          backgroundColor: 'rgba(56, 189, 248, 0.16)',
+          borderColor: tok('--blue'),
+          backgroundColor: tok('--blue-tint'),
           fill: true,
           tension: 0.3
         }]
@@ -830,7 +947,7 @@ $chartPayload = [
         datasets: [{
           label: 'Avg Cases',
           data: D.epi_weeks.map(w => w.avg_cases),
-          backgroundColor: D.epi_weeks.map(w => (w.epi_week >= 23 && w.epi_week <= 48) ? '#fb923c' : '#475569'),
+          backgroundColor: D.epi_weeks.map(w => (w.epi_week >= 23 && w.epi_week <= 48) ? tok('--orange') : tok('--slate-bar')),
           borderRadius: 3
         }]
       },
@@ -844,7 +961,7 @@ $chartPayload = [
         datasets: [{
           label: 'Death Rate (%)',
           data: D.cfr_by_type.map(c => c.aggregate_cfr_pct),
-          backgroundColor: ['#fb7185', '#2dd4bf'],
+          backgroundColor: [tok('--rose'), tok('--teal')],
           borderRadius: 8,
           barThickness: 48
         }]
@@ -862,9 +979,9 @@ $chartPayload = [
       data: {
         labels: D.severity_climate.map(s => s.tier_label),
         datasets: [
-          { label: 'Avg Rain (mm)', data: D.severity_climate.map(s => s.avg_rainfall_mm), backgroundColor: '#38bdf8', borderRadius: 6, yAxisID: 'y' },
-          { label: 'Avg Temp (°C)', data: D.severity_climate.map(s => s.avg_temp_c), type: 'line', borderColor: '#fbbf24', backgroundColor: '#fbbf24', yAxisID: 'y1' },
-          { label: 'Avg Humidity', data: D.severity_climate.map(s => s.avg_humidity), type: 'line', borderColor: '#2dd4bf', backgroundColor: '#2dd4bf', yAxisID: 'y1' }
+          { label: 'Avg Rain (mm)', data: D.severity_climate.map(s => s.avg_rainfall_mm), backgroundColor: tok('--blue'), borderRadius: 6, yAxisID: 'y' },
+          { label: 'Avg Temp (°C)', data: D.severity_climate.map(s => s.avg_temp_c), type: 'line', borderColor: tok('--amber'), backgroundColor: tok('--amber'), yAxisID: 'y1' },
+          { label: 'Avg Humidity', data: D.severity_climate.map(s => s.avg_humidity), type: 'line', borderColor: tok('--teal'), backgroundColor: tok('--teal'), yAxisID: 'y1' }
         ]
       },
       options: {
@@ -873,25 +990,6 @@ $chartPayload = [
         scales: {
           y: { position: 'left', title: { display: true, text: 'Rainfall (mm)' } },
           y1: { position: 'right', title: { display: true, text: 'Temp (°C) / Humidity' }, grid: { display: false } }
-        }
-      }
-    });
-
-    new Chart(document.getElementById('climateTrendChart'), {
-      type: 'bar',
-      data: {
-        labels: D.climate_trend.map(c => c.period),
-        datasets: [
-          { label: 'Regional Dengue Cases', data: D.climate_trend.map(c => c.total_cases), backgroundColor: 'rgba(251, 146, 60, 0.75)', borderRadius: 4, yAxisID: 'y' },
-          { label: 'Avg Weekly Rainfall (mm)', data: D.climate_trend.map(c => c.avg_rainfall_mm), type: 'line', borderColor: '#38bdf8', backgroundColor: '#38bdf8', tension: 0.25, yAxisID: 'y1' }
-        ]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        scales: {
-          y: { position: 'left', title: { display: true, text: 'Dengue Cases' } },
-          y1: { position: 'right', title: { display: true, text: 'Avg Weekly Rainfall (mm)' }, grid: { display: false } }
         }
       }
     });

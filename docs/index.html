@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Philippine Dengue Surveillance Overview</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <script src="data.js"></script>
+  <style>
+    :root {
+      color-scheme: dark;
+      --font-sans: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --surface-2: #0f172a;
+      --surface-3: #131c2e;
+      --border: #334155;
+      --border-hover: #475569;
+      --text: #f8fafc;
+      --muted: #cbd5e1;
+      --subtle: #94a3b8;
+      --teal: #2dd4bf;
+      --teal-tint: rgba(45, 212, 191, 0.14);
+      --teal-border: rgba(45, 212, 191, 0.38);
+      --blue: #38bdf8;
+      --blue-tint: rgba(56, 189, 248, 0.08);
+      --blue-border: rgba(56, 189, 248, 0.28);
+      --orange: #fb923c;
+      --rose: #fb7185;
+      --amber: #fbbf24;
+      --slate-bar: #475569;
+    }
+    ::selection { background: var(--teal-tint); color: var(--text); }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { overflow-x: clip; }
+    body {
+      font-family: var(--font-sans);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      padding: 24px;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; animation: none !important; }
+    }
+    .container { max-width: 1340px; margin: 0 auto; }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    header h1 { font-size: 1.7rem; font-weight: 700; letter-spacing: -0.02em; text-wrap: balance; overflow-wrap: break-word; min-width: 0; }
+    header p { color: var(--muted); font-size: 0.94rem; margin-top: 3px; }
+    .badge {
+      background: var(--teal-tint);
+      color: var(--teal);
+      border: 1px solid var(--teal-border);
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 600;
+    }
+    .filter-bar {
+      display: grid;
+      grid-template-columns: repeat(12, 1fr);
+      gap: 14px 16px;
+      align-items: end;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+      margin-bottom: 18px;
+    }
+    .filter-group { display: flex; flex-direction: column; gap: 5px; grid-column: span 3; }
+    .filter-group.wide { grid-column: span 6; }
+    .filter-group.md { grid-column: span 4; }
+    .filter-group.sm { grid-column: span 2; }
+    @media (max-width: 1024px) { .filter-group, .filter-group.wide, .filter-group.md, .filter-group.sm { grid-column: span 6; } }
+    @media (max-width: 640px) { .filter-group, .filter-group.wide, .filter-group.md, .filter-group.sm { grid-column: span 12; } }
+    .filter-group label { color: var(--subtle); font-size: 0.8rem; font-weight: 600; }
+    select, input[type="text"], .reset-btn {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      height: 36px;
+      width: 100%;
+      transition: border-color 0.15s ease;
+    }
+    select:hover, input[type="text"]:hover { border-color: var(--border-hover); }
+    select:focus-visible, input[type="text"]:focus-visible, input[type="checkbox"]:focus-visible, .reset-btn:focus-visible {
+      outline: 2px solid var(--teal);
+      outline-offset: 2px;
+    }
+    input[type="checkbox"] { accent-color: var(--teal); width: 16px; height: 16px; cursor: pointer; }
+    select { cursor: pointer; }
+    .combo-row { display: flex; gap: 8px; }
+    .combo-row input[type="text"] { flex: 0 0 auto; width: 170px; }
+    .combo-row select { flex: 1; min-width: 0; }
+    @media (max-width: 640px) {
+      .combo-row { flex-direction: column; }
+      .combo-row input[type="text"] { width: 100%; }
+    }
+    .filter-actions {
+      grid-column: span 6;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      height: 36px;
+    }
+    @media (max-width: 1024px) { .filter-actions { grid-column: span 12; } }
+    .check-label { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 0.84rem; cursor: pointer; }
+    .reset-btn { width: auto; padding: 0 14px; color: var(--subtle); cursor: pointer; white-space: nowrap; }
+    .reset-btn:hover { color: var(--text); border-color: var(--teal); }
+    .spotlight {
+      background: linear-gradient(135deg, var(--teal-tint), var(--blue-tint));
+      border: 1px solid var(--teal-border);
+      border-radius: 14px;
+      padding: 18px 20px;
+      margin-bottom: 20px;
+    }
+    .spotlight-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 14px; }
+    .spotlight-head h2 { font-size: 1.15rem; color: var(--teal); }
+    .spotlight-head span { font-size: 0.82rem; color: var(--subtle); }
+    .spot-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+      gap: 1px;
+      background: var(--border);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .spot-item { background: var(--surface-3); padding: 13px 15px; }
+    .spot-item .label { font-size: 0.78rem; color: var(--subtle); font-weight: 600; }
+    .spot-item .val { font-size: 1.4rem; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .spot-item .hint { font-size: 0.76rem; color: var(--muted); margin-top: 2px; }
+    .dq-strip { margin-top: 12px; font-size: 0.8rem; color: var(--subtle); display: flex; flex-wrap: wrap; gap: 16px; }
+    .dq-strip strong { color: var(--muted); }
+    .grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 20px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 20px; display: flex; flex-direction: column; }
+    .span-7 { grid-column: span 7; }
+    .span-6 { grid-column: span 6; }
+    .span-5 { grid-column: span 5; }
+    @media (max-width: 1024px) { .span-7, .span-6, .span-5 { grid-column: span 12; } }
+    .card-title { font-size: 1.06rem; font-weight: 700; }
+    .card-sub { font-size: 0.85rem; color: var(--subtle); margin-top: 2px; margin-bottom: 14px; }
+    .chart-wrap { position: relative; height: 290px; }
+    .chart-wrap.tall { height: 430px; }
+    .takeaway { margin-top: 14px; padding: 10px 14px; background: var(--blue-tint); border: 1px solid var(--blue-border); border-radius: 8px; font-size: 0.87rem; color: var(--muted); }
+    .takeaway strong { color: var(--text); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; margin-top: 12px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--subtle); font-size: 0.8rem; font-weight: 600; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    footer { margin-top: 26px; padding-top: 14px; border-top: 1px solid var(--border); color: var(--subtle); font-size: 0.82rem; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Philippine Dengue Surveillance Summary</h1>
+        <p>Explore dengue cases, deaths, outbreak hotspots, and weather conditions by region, city, or province</p>
+      </div>
+      <div class="badge">Warehouse Snapshot</div>
+    </header>
+
+    <div class="filter-bar">
+      <div class="filter-group sm">
+        <label for="island">Island Group</label>
+        <select id="island">
+          <option value="All">All Islands</option>
+          <option value="Luzon">Luzon</option>
+          <option value="Visayas">Visayas</option>
+          <option value="Mindanao">Mindanao</option>
+        </select>
+      </div>
+      <div class="filter-group md">
+        <label for="region">Region</label>
+        <select id="region"></select>
+      </div>
+      <div class="filter-group wide">
+        <label for="locationSearch">City or Province</label>
+        <div class="combo-row">
+          <input type="text" id="locationSearch" placeholder="Type to search..." autocomplete="off" />
+          <select id="location"></select>
+        </div>
+      </div>
+      <div class="filter-group sm">
+        <label for="year">Year</label>
+        <select id="year">
+          <option value="All">All (2016–2021)</option>
+          <option value="2016">2016</option>
+          <option value="2017">2017</option>
+          <option value="2018">2018</option>
+          <option value="2019">2019</option>
+          <option value="2020">2020</option>
+          <option value="2021">2021</option>
+        </select>
+      </div>
+      <div class="filter-group sm">
+        <label for="week">Week</label>
+        <select id="week"></select>
+      </div>
+      <div class="filter-group sm">
+        <label for="granularity">Chart #3 Timeline</label>
+        <select id="granularity">
+          <option value="year">Yearly</option>
+          <option value="quarter" selected>Quarterly</option>
+          <option value="month">Monthly</option>
+          <option value="week">Weekly</option>
+        </select>
+      </div>
+      <div class="filter-actions">
+        <label class="check-label">
+          <input type="checkbox" id="cleanOnly" />
+          Show verified records only (exclude deaths &gt; cases)
+        </label>
+        <button type="button" class="reset-btn" id="resetBtn">Reset Filters</button>
+      </div>
+    </div>
+
+    <section class="spotlight">
+      <div class="spotlight-head">
+        <h2 id="spotTitle">Area Spotlight: Nationwide Summary</h2>
+        <span id="spotNote">Cases &amp; deaths from DOH (2016–2021), weather from UPRI (2016–2025)</span>
+      </div>
+      <div class="spot-grid" id="spotGrid"></div>
+      <div class="dq-strip" id="dqStrip"></div>
+    </section>
+
+    <div class="grid">
+      <div class="card span-7">
+        <div class="card-title">1. Which Regions Had the Most Cases?</div>
+        <div class="card-sub">Total reported dengue cases by region (2016–2021)</div>
+        <div class="chart-wrap tall"><canvas id="regionalChart"></canvas></div>
+        <div class="takeaway" id="regTakeaway"></div>
+      </div>
+
+      <div class="card span-5">
+        <div class="card-title">2. Hardest-Hit Cities &amp; Provinces</div>
+        <div class="card-sub">Top 15 areas (Orange = City, Blue = Province)</div>
+        <div class="chart-wrap tall"><canvas id="topLocsChart"></canvas></div>
+        <div class="takeaway" id="locTakeaway"></div>
+      </div>
+
+      <div class="card span-6">
+        <div class="card-title">3. How Did Cases Change Over Time?</div>
+        <div class="card-sub" id="trendSub">Dengue cases grouped every 3 months</div>
+        <div class="chart-wrap"><canvas id="trendChart"></canvas></div>
+        <div class="takeaway" id="trendTakeaway"></div>
+      </div>
+
+      <div class="card span-6">
+        <div class="card-title">4. What Time of Year Do Cases Peak?</div>
+        <div class="card-sub">Average weekly cases from Week 1 (Jan) to Week 53 (Dec); orange bars mark rainy season</div>
+        <div class="chart-wrap"><canvas id="epiWeekChart"></canvas></div>
+        <div class="takeaway" id="epiTakeaway"></div>
+      </div>
+
+      <div class="card span-5">
+        <div class="card-title">5. Death Rate: Cities vs. Provinces</div>
+        <div class="card-sub">Percentage of dengue cases resulting in death (verified records only)</div>
+        <div class="chart-wrap" style="height: 190px;"><canvas id="cfrChart"></canvas></div>
+        <table>
+          <thead>
+            <tr><th>Area Type</th><th class="num">Cases</th><th class="num">Deaths</th><th class="num">Death Rate</th></tr>
+          </thead>
+          <tbody id="cfrBody"></tbody>
+        </table>
+      </div>
+
+      <div class="card span-7">
+        <div class="card-title">6. Weather Conditions by Outbreak Level (2016–2025)</div>
+        <div class="card-sub">Average weekly rainfall, temperature, and specific humidity across alert tiers</div>
+        <div class="chart-wrap" style="height: 210px;"><canvas id="climateTierChart"></canvas></div>
+        <table>
+          <thead>
+            <tr><th>Outbreak Level</th><th class="num">Avg Cases/Wk</th><th class="num">Rain (mm)</th><th class="num">Temp (&deg;C)</th><th class="num">Humidity</th></tr>
+          </thead>
+          <tbody id="climBody"></tbody>
+        </table>
+        <div class="takeaway" id="climTakeaway"></div>
+      </div>
+    </div>
+
+    <footer>
+      <span>Philippine Dengue Surveillance &amp; Climate Analytics (Group 4, BSIT)</span>
+      <span>Data sources: DOH Epidemiology Bureau (2016–2021) &amp; UPRI (2016–2025)</span>
+    </footer>
+  </div>
+
+  <script>
+    const S = window.DW_SNAPSHOT;
+    const fmt = (n) => Number(n).toLocaleString('en-US');
+    const css = getComputedStyle(document.documentElement);
+    const tok = (name) => css.getPropertyValue(name).trim();
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const MONTHS = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+    Chart.defaults.color = tok('--muted');
+    Chart.defaults.borderColor = tok('--border');
+    Chart.defaults.font.family = tok('--font-sans');
+    if (reduceMotion) Chart.defaults.animation = false;
+
+    const elIsland = document.getElementById('island');
+    const elRegion = document.getElementById('region');
+    const elLocSearch = document.getElementById('locationSearch');
+    const elLoc = document.getElementById('location');
+    const elYear = document.getElementById('year');
+    const elWeek = document.getElementById('week');
+    const elGran = document.getElementById('granularity');
+    const elClean = document.getElementById('cleanOnly');
+
+    // Populate Week dropdown
+    elWeek.innerHTML = '<option value="All">All Weeks</option>' +
+      Array.from({ length: 53 }, (_, i) => `<option value="${i + 1}">Week ${i + 1}</option>`).join('');
+
+    let charts = {};
+    function makeChart(id, cfg) {
+      if (charts[id]) charts[id].destroy();
+      charts[id] = new Chart(document.getElementById(id), cfg);
+    }
+
+    function syncLocationDropdowns() {
+      const isl = elIsland.value;
+      const curReg = elRegion.value;
+      const validRegs = S.regions
+        .map((r, i) => ({ i, code: r[0], name: r[1], island: r[2] }))
+        .filter(r => isl === 'All' || r.island === isl);
+
+      elRegion.innerHTML = '<option value="All">All Regions</option>' +
+        validRegs.map(r => `<option value="${r.i}">${r.code} – ${r.name}</option>`).join('');
+      if (validRegs.some(r => String(r.i) === curReg)) elRegion.value = curReg;
+
+      const regVal = elRegion.value;
+      const q = elLocSearch.value.trim().toLowerCase();
+      const curLoc = elLoc.value;
+      const validLocs = S.locations
+        .map((l, i) => ({ i, name: l[0], type: l[1], rIdx: l[2] }))
+        .filter(l => (isl === 'All' || S.regions[l.rIdx][2] === isl) && (regVal === 'All' || String(l.rIdx) === regVal))
+        .filter(l => !q || `${l.name} (${l.type})`.toLowerCase().includes(q));
+
+      elLoc.innerHTML = '<option value="All">All Cities &amp; Provinces</option>' +
+        validLocs.map(l => `<option value="${l.i}">${l.name} (${l.type})</option>`).join('');
+      if (validLocs.some(l => String(l.i) === curLoc)) elLoc.value = curLoc;
+    }
+
+    function render() {
+      const isl = elIsland.value;
+      const regVal = elRegion.value;
+      const locVal = elLoc.value;
+      const yrVal = elYear.value;
+      const wkVal = elWeek.value;
+      const gran = elGran.value;
+      const cleanOnly = elClean.checked;
+
+      // Filter DOH rows: [rIdx, lIdx, yr, q, m, wk, cases, deaths_or_-1, zero, anomaly, miss, is_crit]
+      const rows = S.doh.filter(d => {
+        if (isl !== 'All' && S.regions[d[0]][2] !== isl) return false;
+        if (regVal !== 'All' && String(d[0]) !== regVal) return false;
+        if (locVal !== 'All' && String(d[1]) !== locVal) return false;
+        if (yrVal !== 'All' && String(d[2]) !== yrVal) return false;
+        if (wkVal !== 'All' && String(d[5]) !== wkVal) return false;
+        if (cleanOnly && d[9] === 1) return false;
+        return true;
+      });
+
+      // KPIs
+      let totCases = 0, totDeaths = 0, critWks = 0, zeroRows = 0, anomRows = 0, missRows = 0;
+      let cfrCases = 0, cfrDeaths = 0;
+      const activeLocs = new Set(), activeRegs = new Set();
+      rows.forEach(d => {
+        totCases += d[6];
+        if (d[7] >= 0) totDeaths += d[7];
+        critWks += d[11];
+        zeroRows += d[8];
+        anomRows += d[9];
+        missRows += d[10];
+        activeRegs.add(d[0]);
+        activeLocs.add(d[1]);
+        if (d[9] === 0 && d[7] >= 0) { cfrCases += d[6]; cfrDeaths += d[7]; }
+      });
+      const cfrPct = cfrCases > 0 ? ((cfrDeaths * 100) / cfrCases).toFixed(2) : '0.00';
+
+      // Weather region lookup
+      let spotReg = regVal;
+      if (spotReg === 'All' && locVal !== 'All') spotReg = String(S.locations[Number(locVal)][2]);
+
+      const climRows = S.clim.filter(c => {
+        if (spotReg !== 'All') { if (String(c[0]) !== spotReg) return false; }
+        else if (isl !== 'All' && S.regions[c[0]][2] !== isl) return false;
+        if (wkVal !== 'All' && String(c[1]) !== wkVal) return false;
+        return true;
+      });
+
+      let sumRain = 0, sumTemp = 0, sumHum = 0;
+      climRows.forEach(c => { sumRain += c[4]; sumTemp += c[5]; sumHum += c[6]; });
+      const nC = climRows.length;
+      const avgRain = nC ? (sumRain / nC).toFixed(1) : 'N/A';
+      const avgTemp = nC ? (sumTemp / nC).toFixed(1) : 'N/A';
+      const avgHum = nC ? (sumHum / nC).toFixed(1) : 'N/A';
+
+      // Spotlight header
+      let spotTitle = 'Nationwide Summary';
+      if (locVal !== 'All') spotTitle = `${S.locations[Number(locVal)][0]} (${S.regions[Number(spotReg)][0]})`;
+      else if (regVal !== 'All') spotTitle = `${S.regions[Number(regVal)][0]} Summary`;
+      else if (isl !== 'All') spotTitle = `${isl} Island Group`;
+      document.getElementById('spotTitle').textContent = `Area Spotlight: ${spotTitle}`;
+
+      document.getElementById('spotNote').innerHTML = locVal !== 'All'
+        ? `Cases &amp; deaths are for <strong>${S.locations[Number(locVal)][0]}</strong>; weather is measured at the regional level (${S.regions[Number(spotReg)][0]}, 2016–2025).`
+        : `Cases &amp; deaths from DOH (${yrVal === 'All' ? '2016–2021' : yrVal}), weather from UPRI (2016–2025)`;
+
+      document.getElementById('spotGrid').innerHTML = `
+        <div class="spot-item"><div class="label">Total Dengue Cases</div><div class="val">${fmt(totCases)}</div><div class="hint">${activeLocs.size} area(s) across ${activeRegs.size} region(s)</div></div>
+        <div class="spot-item"><div class="label">Reported Deaths</div><div class="val">${fmt(totDeaths)}</div><div class="hint">Death rate: ${cfrPct}%</div></div>
+        <div class="spot-item"><div class="label">Critical Outbreak Weeks</div><div class="val" style="color:var(--orange)">${fmt(critWks)}</div><div class="hint">Weeks with 200+ cases</div></div>
+        <div class="spot-item"><div class="label">Avg Weekly Rainfall</div><div class="val" style="color:var(--blue)">${avgRain} mm</div><div class="hint">${spotReg !== 'All' ? S.regions[Number(spotReg)][0] + ' avg' : 'National avg'}</div></div>
+        <div class="spot-item"><div class="label">Avg Temperature</div><div class="val" style="color:var(--amber)">${avgTemp} °C</div><div class="hint">ERA5-Land regional mean</div></div>
+        <div class="spot-item"><div class="label">Avg Specific Humidity</div><div class="val" style="color:var(--teal)">${avgHum}</div><div class="hint">g/kg moisture in air</div></div>
+      `;
+
+      document.getElementById('dqStrip').innerHTML = `
+        <span><strong>Data Quality Flags in View:</strong></span>
+        <span>Total weekly rows: <strong>${fmt(rows.length)}</strong></span>
+        <span>Zero-case weeks: <strong>${fmt(zeroRows)}</strong></span>
+        <span>Flagged anomalies (deaths &gt; cases): <strong>${fmt(anomRows)}</strong></span>
+        <span>Missing death counts: <strong>${fmt(missRows)}</strong></span>
+      `;
+
+      // 1. Regional
+      const regTotals = new Map();
+      rows.forEach(d => regTotals.set(d[0], (regTotals.get(d[0]) || 0) + d[6]));
+      const regSorted = Array.from(regTotals.entries()).sort((a, b) => b[1] - a[1]);
+      makeChart('regionalChart', {
+        type: 'bar',
+        data: {
+          labels: regSorted.map(([r]) => `${S.regions[r][1]} (${S.regions[r][0]})`),
+          datasets: [{ label: 'Cases', data: regSorted.map(([, v]) => v), backgroundColor: tok('--teal'), borderRadius: 6 }]
+        },
+        options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
+      });
+      document.getElementById('regTakeaway').innerHTML = regSorted.length
+        ? `<strong>Key Takeaway:</strong> <strong>${S.regions[regSorted[0][0]][1]} (${S.regions[regSorted[0][0]][0]})</strong> recorded the most cases at <strong>${fmt(regSorted[0][1])}</strong>.`
+        : 'No regional records match your current filters.';
+
+      // 2. Top 15 Localities
+      const locTotals = new Map();
+      rows.forEach(d => {
+        const cur = locTotals.get(d[1]) || { cases: 0, crit: 0 };
+        cur.cases += d[6]; cur.crit += d[11];
+        locTotals.set(d[1], cur);
+      });
+      const locSorted = Array.from(locTotals.entries()).sort((a, b) => b[1].cases - a[1].cases).slice(0, 15);
+      makeChart('topLocsChart', {
+        type: 'bar',
+        data: {
+          labels: locSorted.map(([l, v]) => `${S.locations[l][0]} (${v.crit} crit wks)`),
+          datasets: [{ label: 'Cases', data: locSorted.map(([, v]) => v.cases), backgroundColor: locSorted.map(([l]) => S.locations[l][1] === 'City' ? tok('--orange') : tok('--blue')), borderRadius: 6 }]
+        },
+        options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
+      });
+      document.getElementById('locTakeaway').innerHTML = locSorted.length
+        ? `<strong>Key Takeaway:</strong> <strong>${S.locations[locSorted[0][0]][0]}</strong> led with <strong>${fmt(locSorted[0][1].cases)}</strong> cases and <strong>${fmt(locSorted[0][1].crit)}</strong> critical outbreak weeks (200+ cases/week).`
+        : 'No city or province records match your current filters.';
+
+      // 3. Time Trend
+      const trendMap = new Map();
+      rows.forEach(d => {
+        let key, sortKey;
+        if (gran === 'year') { key = String(d[2]); sortKey = d[2] * 100; }
+        else if (gran === 'month') { key = `${MONTHS[d[4]]} ${d[2]}`; sortKey = d[2] * 100 + d[4]; }
+        else if (gran === 'week') { key = `${d[2]} W${String(d[5]).padStart(2, '0')}`; sortKey = d[2] * 100 + d[5]; }
+        else { key = `${d[2]} Q${d[3]}`; sortKey = d[2] * 10 + d[3]; }
+        const cur = trendMap.get(key) || { sortKey, cases: 0 };
+        cur.cases += d[6];
+        trendMap.set(key, cur);
+      });
+      const trendSorted = Array.from(trendMap.entries()).sort((a, b) => a[1].sortKey - b[1].sortKey);
+      document.getElementById('trendSub').textContent = `Dengue cases grouped ${gran === 'year' ? 'by year' : gran === 'month' ? 'by month' : gran === 'week' ? 'by week' : 'every 3 months'}`;
+      makeChart('trendChart', {
+        type: 'line',
+        data: {
+          labels: trendSorted.map(([k]) => k),
+          datasets: [{ label: 'Cases', data: trendSorted.map(([, v]) => v.cases), borderColor: tok('--blue'), backgroundColor: tok('--blue-tint'), fill: true, tension: 0.3 }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
+      });
+      const peakP = trendSorted.reduce((best, cur) => (!best || cur[1].cases > best[1].cases) ? cur : best, null);
+      document.getElementById('trendTakeaway').innerHTML = peakP
+        ? `<strong>Key Takeaway:</strong> The largest surge occurred in <strong>${peakP[0]}</strong> with <strong>${fmt(peakP[1].cases)}</strong> cases.`
+        : 'No timeline data for the selected filters.';
+
+      // 4. Epi-Week Seasonality
+      const yrWkMap = new Map();
+      rows.forEach(d => {
+        const k = `${d[2]}-${d[5]}`;
+        const cur = yrWkMap.get(k) || { wk: d[5], cases: 0 };
+        cur.cases += d[6];
+        yrWkMap.set(k, cur);
+      });
+      const wkAgg = new Map();
+      yrWkMap.forEach(v => {
+        const cur = wkAgg.get(v.wk) || { sum: 0, cnt: 0 };
+        cur.sum += v.cases; cur.cnt += 1;
+        wkAgg.set(v.wk, cur);
+      });
+      const wkSorted = Array.from(wkAgg.entries()).sort((a, b) => a[0] - b[0]).map(([wk, v]) => [wk, Math.round(v.sum / v.cnt)]);
+      makeChart('epiWeekChart', {
+        type: 'bar',
+        data: {
+          labels: wkSorted.map(([w]) => `Wk ${w}`),
+          datasets: [{ label: 'Avg Cases', data: wkSorted.map(([, v]) => v), backgroundColor: wkSorted.map(([w]) => (w >= 23 && w <= 48) ? tok('--orange') : tok('--slate-bar')), borderRadius: 3 }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
+      });
+      const peakW = wkSorted.reduce((best, cur) => (!best || cur[1] > best[1]) ? cur : best, null);
+      document.getElementById('epiTakeaway').innerHTML = peakW
+        ? `<strong>Key Takeaway:</strong> Cases climb during the rainy season (Weeks 23–48) and peak around <strong>Week ${peakW[0]}</strong> with an average of <strong>${fmt(peakW[1])}</strong> cases/week.`
+        : 'No weekly data for the selected filters.';
+
+      // 5. CFR by Type
+      const cfrMap = new Map();
+      rows.forEach(d => {
+        if (d[8] === 0 && d[9] === 0 && d[7] >= 0) {
+          const type = S.locations[d[1]][1];
+          const cur = cfrMap.get(type) || { cases: 0, deaths: 0 };
+          cur.cases += d[6]; cur.deaths += d[7];
+          cfrMap.set(type, cur);
+        }
+      });
+      const cfrList = Array.from(cfrMap.entries()).map(([type, v]) => ({
+        type, cases: v.cases, deaths: v.deaths, pct: v.cases ? Number(((v.deaths * 100) / v.cases).toFixed(2)) : 0
+      })).sort((a, b) => b.pct - a.pct);
+      makeChart('cfrChart', {
+        type: 'bar',
+        data: {
+          labels: cfrList.map(c => `${c.type}s`),
+          datasets: [{ label: 'Death Rate (%)', data: cfrList.map(c => c.pct), backgroundColor: [tok('--rose'), tok('--teal')], borderRadius: 8, barThickness: 48 }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, title: { display: true, text: 'Death Rate (%)' } } } }
+      });
+      document.getElementById('cfrBody').innerHTML = cfrList.map(c =>
+        `<tr><td><strong>${c.type}s</strong></td><td class="num">${fmt(c.cases)}</td><td class="num">${fmt(c.deaths)}</td><td class="num"><strong>${c.pct}%</strong></td></tr>`
+      ).join('');
+
+      // 6. Climate by Severity Tier (uses region/island filter without week restriction if week-level empty, or matches spotClim)
+      const tierClim = S.clim.filter(c => {
+        if (spotReg !== 'All') return String(c[0]) === spotReg;
+        if (isl !== 'All') return S.regions[c[0]][2] === isl;
+        return true;
+      });
+      const tierMap = new Map();
+      tierClim.forEach(c => {
+        const cur = tierMap.get(c[2]) || { n: 0, cases: 0, rain: 0, temp: 0, hum: 0 };
+        cur.n++; cur.cases += c[3]; cur.rain += c[4]; cur.temp += c[5]; cur.hum += c[6];
+        tierMap.set(c[2], cur);
+      });
+      const tierOrder = ['Low', 'Moderate', 'High', 'Critical / Outbreak'];
+      const tierList = tierOrder.filter(t => tierMap.has(t)).map(t => {
+        const v = tierMap.get(t);
+        return {
+          label: t,
+          avgCases: Math.round(v.cases / v.n),
+          rain: (v.rain / v.n).toFixed(1),
+          temp: (v.temp / v.n).toFixed(1),
+          hum: (v.hum / v.n).toFixed(1)
+        };
+      });
+      makeChart('climateTierChart', {
+        type: 'bar',
+        data: {
+          labels: tierList.map(s => s.label),
+          datasets: [
+            { label: 'Avg Rain (mm)', data: tierList.map(s => Number(s.rain)), backgroundColor: tok('--blue'), borderRadius: 6, yAxisID: 'y' },
+            { label: 'Avg Temp (°C)', data: tierList.map(s => Number(s.temp)), type: 'line', borderColor: tok('--amber'), backgroundColor: tok('--amber'), yAxisID: 'y1' },
+            { label: 'Avg Humidity', data: tierList.map(s => Number(s.hum)), type: 'line', borderColor: tok('--teal'), backgroundColor: tok('--teal'), yAxisID: 'y1' }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          scales: {
+            y: { position: 'left', title: { display: true, text: 'Rainfall (mm)' } },
+            y1: { position: 'right', title: { display: true, text: 'Temp (°C) / Humidity' }, grid: { display: false } }
+          }
+        }
+      });
+      document.getElementById('climBody').innerHTML = tierList.map(s =>
+        `<tr><td><strong>${s.label}</strong></td><td class="num">${fmt(s.avgCases)}</td><td class="num">${s.rain}</td><td class="num">${s.temp}</td><td class="num">${s.hum}</td></tr>`
+      ).join('');
+      document.getElementById('climTakeaway').innerHTML = tierList.length >= 2
+        ? `<strong>Key Takeaway:</strong> <strong>${tierList[tierList.length - 1].label}</strong> weeks averaged <strong>${tierList[tierList.length - 1].rain} mm</strong> of rain vs. <strong>${tierList[0].rain} mm</strong> during <strong>${tierList[0].label}</strong> weeks.`
+        : '';
+    }
+
+    [elIsland, elRegion, elLoc, elYear, elWeek, elGran, elClean].forEach(el => {
+      el.addEventListener('change', () => { syncLocationDropdowns(); render(); });
+    });
+    elLocSearch.addEventListener('input', syncLocationDropdowns);
+    elLocSearch.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const first = Array.from(elLoc.options).find(o => o.value !== 'All');
+        if (first) { elLoc.value = first.value; render(); }
+      }
+    });
+    document.getElementById('resetBtn').addEventListener('click', () => {
+      elIsland.value = 'All'; elRegion.value = 'All'; elLocSearch.value = '';
+      elLoc.value = 'All'; elYear.value = 'All'; elWeek.value = 'All';
+      elGran.value = 'quarter'; elClean.checked = false;
+      syncLocationDropdowns(); render();
+    });
+
+    syncLocationDropdowns();
+    render();
+  </script>
+</body>
+</html>
