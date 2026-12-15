@@ -37,7 +37,7 @@ $reqLocation = $_GET['location'] ?? 'All';
 $dengueCacheKey = md5(json_encode([
     $selectedIsland, $reqRegion, $reqLocation, $selectedYear, $selectedWeek, $granularity, $cleanOnly
 ]));
-$dengueCacheFile = $cacheDir . '/dengue_dw_data_v2_' . $dengueCacheKey . '.json';
+$dengueCacheFile = $cacheDir . '/dengue_dw_data_v5_' . $dengueCacheKey . '.json';
 $payload = null;
 if (!$forceRefresh && is_file($dengueCacheFile) && (time() - filemtime($dengueCacheFile)) < $cacheTtl) {
     $payload = json_decode((string)file_get_contents($dengueCacheFile), true);
@@ -197,8 +197,12 @@ $spotClimSql = 'WHERE ' . implode(' AND ', $spotClimWhere);
 
 $spotWeatherWhere = $spotClimWhere;
 $spotWeatherParams = $spotClimParams;
+if ($selectedYear !== 'All') {
+    $spotWeatherWhere[] = 'dd.year_number = :yr';
+    $spotWeatherParams[':yr'] = (int)$selectedYear;
+}
 if ($selectedWeek !== 'All') {
-    $spotWeatherWhere[] = 'dd.epi_week = :wk';
+    $spotWeatherWhere[] = '(FLOOR(DATEDIFF(dd.full_date, CONCAT(dd.year_number, \'-01-01\')) / 7) + 1) = :wk';
     $spotWeatherParams[':wk'] = (int)$selectedWeek;
 }
 $spotWeatherSql = 'WHERE ' . implode(' AND ', $spotWeatherWhere);
@@ -703,10 +707,15 @@ $severityClimate = $chartPayload['severity_climate'];
         <div class="spotlight-head">
           <h2 id="spotlightTitle">Area Spotlight: <?= htmlspecialchars($spotlightTitle) ?></h2>
           <span id="spotlightSub">
+            <?php
+              $wScope = in_array($selectedYear, ['2016', '2017', '2018', '2019'], true)
+                ? htmlspecialchars($selectedYear)
+                : ($selectedYear === 'All' ? '2016–2025' : 'No UPRI data for ' . htmlspecialchars($selectedYear));
+            ?>
             <?php if ($selectedLocation !== 'All'): ?>
-              Cases &amp; deaths for <strong><?= htmlspecialchars($selectedLocation) ?></strong>; weather from <?= htmlspecialchars($spotlightWeatherRegion) ?> (2016–2025)
+              Cases &amp; deaths for <strong><?= htmlspecialchars($selectedLocation) ?></strong>; weather from <?= htmlspecialchars($spotlightWeatherRegion) ?> (<?= $wScope ?>)
             <?php else: ?>
-              Surveillance from DOH (<?= $selectedYear === 'All' ? '2016–2021' : htmlspecialchars($selectedYear) ?>), weather from UPRI (2016–2025)
+              Surveillance from DOH (<?= $selectedYear === 'All' ? '2016–2021' : htmlspecialchars($selectedYear) ?>), weather from UPRI (<?= $wScope ?>)
             <?php endif; ?>
           </span>
         </div>
@@ -728,17 +737,17 @@ $severityClimate = $chartPayload['severity_climate'];
           </div>
           <div class="spot-item">
             <div class="label">Avg Weekly Rainfall</div>
-            <div class="val" id="spotRain" style="color: var(--blue);"><?= htmlspecialchars((string)($spotWeather['avg_rain'] ?? 'N/A')) ?> mm</div>
-            <div class="hint" id="spotRainHint"><?= $spotlightWeatherRegion !== 'All' ? htmlspecialchars($spotlightWeatherRegion) . ' avg' : 'National avg' ?></div>
+            <div class="val" id="spotRain" style="color: var(--blue);"><?= $spotWeather['avg_rain'] !== null ? htmlspecialchars((string)$spotWeather['avg_rain']) . ' mm' : 'N/A' ?></div>
+            <div class="hint" id="spotRainHint"><?= $spotWeather['avg_rain'] === null ? 'No UPRI data for ' . htmlspecialchars($selectedYear) : ($spotlightWeatherRegion !== 'All' ? htmlspecialchars($spotlightWeatherRegion) . ' avg' : 'National avg') ?></div>
           </div>
           <div class="spot-item">
             <div class="label">Avg Temperature</div>
-            <div class="val" id="spotTemp" style="color: var(--amber);"><?= htmlspecialchars((string)($spotWeather['avg_temp'] ?? 'N/A')) ?> °C</div>
+            <div class="val" id="spotTemp" style="color: var(--amber);"><?= $spotWeather['avg_temp'] !== null ? htmlspecialchars((string)$spotWeather['avg_temp']) . ' °C' : 'N/A' ?></div>
             <div class="hint">ERA5-Land regional mean</div>
           </div>
           <div class="spot-item">
             <div class="label">Avg Specific Humidity</div>
-            <div class="val" id="spotHum" style="color: var(--teal);"><?= htmlspecialchars((string)($spotWeather['avg_humidity'] ?? 'N/A')) ?></div>
+            <div class="val" id="spotHum" style="color: var(--teal);"><?= $spotWeather['avg_humidity'] !== null ? htmlspecialchars((string)$spotWeather['avg_humidity']) : 'N/A' ?></div>
             <div class="hint">g/kg moisture in air</div>
           </div>
         </div>
@@ -855,7 +864,7 @@ $severityClimate = $chartPayload['severity_climate'];
             <tbody id="cfrTableBody">
               <?php foreach ($cfrByType as $row): ?>
                 <tr>
-                  <td><strong><?= htmlspecialchars($row['locality_type']) ?>s</strong></td>
+                  <td><strong><?= $row['locality_type'] === 'City' ? 'Cities' : 'Provinces' ?></strong></td>
                   <td class="num"><?= number_format((int)$row['total_cases']) ?></td>
                   <td class="num"><?= number_format((int)$row['total_deaths']) ?></td>
                   <td class="num"><strong><?= htmlspecialchars((string)$row['aggregate_cfr_pct']) ?>%</strong></td>
@@ -1009,7 +1018,7 @@ $severityClimate = $chartPayload['severity_climate'];
       charts.cfr = new Chart(document.getElementById('cfrChart'), {
         type: 'bar',
         data: {
-          labels: D.cfr_by_type.map(c => `${c.locality_type}s`),
+          labels: D.cfr_by_type.map(c => c.locality_type === 'City' ? 'Cities' : 'Provinces'),
           datasets: [{
             label: 'Death Rate (%)',
             data: D.cfr_by_type.map(c => c.aggregate_cfr_pct),
@@ -1085,19 +1094,25 @@ $severityClimate = $chartPayload['severity_climate'];
       }
 
       // Spotlight
+      const yrStr = String(st.year);
+      const wScope = ['2016', '2017', '2018', '2019'].includes(yrStr)
+        ? esc(yrStr)
+        : (yrStr === 'All' ? '2016–2025' : `No UPRI data for ${esc(yrStr)}`);
       document.getElementById('spotlightTitle').textContent = 'Area Spotlight: ' + st.spotlightTitle;
       document.getElementById('spotlightSub').innerHTML = st.location !== 'All'
-        ? `Cases &amp; deaths for <strong>${esc(st.location)}</strong>; weather from ${esc(st.spotlightWeatherRegion)} (2016–2025)`
-        : `Surveillance from DOH (${st.year === 'All' ? '2016–2021' : esc(st.year)}), weather from UPRI (2016–2025)`;
+        ? `Cases &amp; deaths for <strong>${esc(st.location)}</strong>; weather from ${esc(st.spotlightWeatherRegion)} (${wScope})`
+        : `Surveillance from DOH (${yrStr === 'All' ? '2016–2021' : esc(yrStr)}), weather from UPRI (${wScope})`;
       document.getElementById('spotCases').textContent = fmtInt(k.total_doh_cases);
       document.getElementById('spotAreas').textContent = `${k.active_localities} area(s) across ${k.active_regions} region(s)`;
       document.getElementById('spotDeaths').textContent = fmtInt(k.total_doh_deaths);
       document.getElementById('spotCfr').textContent = `Death rate: ${k.overall_cfr_pct ?? 0}%`;
       document.getElementById('spotCritical').textContent = fmtInt(k.critical_weeks);
-      document.getElementById('spotRain').textContent = `${w.avg_rain ?? 'N/A'} mm`;
-      document.getElementById('spotRainHint').textContent = st.spotlightWeatherRegion !== 'All' ? `${st.spotlightWeatherRegion} avg` : 'National avg';
-      document.getElementById('spotTemp').textContent = `${w.avg_temp ?? 'N/A'} °C`;
-      document.getElementById('spotHum').textContent = `${w.avg_humidity ?? 'N/A'}`;
+      document.getElementById('spotRain').textContent = w.avg_rain !== null && w.avg_rain !== undefined ? `${w.avg_rain} mm` : 'N/A';
+      document.getElementById('spotRainHint').textContent = (w.avg_rain === null || w.avg_rain === undefined)
+        ? `No UPRI data for ${yrStr}`
+        : (st.spotlightWeatherRegion !== 'All' ? `${st.spotlightWeatherRegion} avg` : 'National avg');
+      document.getElementById('spotTemp').textContent = w.avg_temp !== null && w.avg_temp !== undefined ? `${w.avg_temp} °C` : 'N/A';
+      document.getElementById('spotHum').textContent = w.avg_humidity !== null && w.avg_humidity !== undefined ? `${w.avg_humidity}` : 'N/A';
 
       const granLabels = { year: 'by year', month: 'by month', week: 'by week', quarter: 'every 3 months' };
       document.getElementById('trendSub').textContent = 'Grouped ' + (granLabels[st.granularity] || 'every 3 months');
@@ -1107,7 +1122,7 @@ $severityClimate = $chartPayload['severity_climate'];
         `<tr><td><strong>${r.yr}</strong></td><td class="num">${fmtInt(r.q1)}</td><td class="num">${fmtInt(r.q2)}</td><td class="num"><strong>${fmtInt(r.q3)}</strong></td><td class="num">${fmtInt(r.q4)}</td><td class="num"><strong>${fmtInt(r.total_cases)}</strong></td></tr>`
       ).join('');
       document.getElementById('cfrTableBody').innerHTML = D.cfr_by_type.map(r =>
-        `<tr><td><strong>${esc(r.locality_type)}s</strong></td><td class="num">${fmtInt(r.total_cases)}</td><td class="num">${fmtInt(r.total_deaths)}</td><td class="num"><strong>${r.aggregate_cfr_pct}%</strong></td></tr>`
+        `<tr><td><strong>${r.locality_type === 'City' ? 'Cities' : 'Provinces'}</strong></td><td class="num">${fmtInt(r.total_cases)}</td><td class="num">${fmtInt(r.total_deaths)}</td><td class="num"><strong>${r.aggregate_cfr_pct}%</strong></td></tr>`
       ).join('');
       document.getElementById('climateTableBody').innerHTML = D.severity_climate.map(r =>
         `<tr><td><strong>${esc(r.tier_label)}</strong></td><td class="num">${fmtInt(r.avg_cases)}</td><td class="num">${r.avg_rainfall_mm}</td><td class="num">${r.avg_temp_c}</td><td class="num">${r.avg_humidity}</td></tr>`
@@ -1142,7 +1157,7 @@ $severityClimate = $chartPayload['severity_climate'];
       charts.epiWeek.data.datasets[0].backgroundColor = D.epi_weeks.map(w => (w.epi_week >= 23 && w.epi_week <= 48) ? tok('--alert') : tok('--slate-bar'));
       charts.epiWeek.update();
 
-      charts.cfr.data.labels = D.cfr_by_type.map(c => `${c.locality_type}s`);
+      charts.cfr.data.labels = D.cfr_by_type.map(c => c.locality_type === 'City' ? 'Cities' : 'Provinces');
       charts.cfr.data.datasets[0].data = D.cfr_by_type.map(c => c.aggregate_cfr_pct);
       charts.cfr.update();
 
