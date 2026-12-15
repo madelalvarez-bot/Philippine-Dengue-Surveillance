@@ -37,7 +37,7 @@ $reqLocation = $_GET['location'] ?? 'All';
 $dengueCacheKey = md5(json_encode([
     $selectedIsland, $reqRegion, $reqLocation, $selectedYear, $selectedWeek, $granularity, $cleanOnly
 ]));
-$dengueCacheFile = $cacheDir . '/dengue_dw_data_v5_' . $dengueCacheKey . '.json';
+$dengueCacheFile = $cacheDir . '/dengue_dw_data_v6_' . $dengueCacheKey . '.json';
 $payload = null;
 if (!$forceRefresh && is_file($dengueCacheFile) && (time() - filemtime($dengueCacheFile)) < $cacheTtl) {
     $payload = json_decode((string)file_get_contents($dengueCacheFile), true);
@@ -200,6 +200,8 @@ $spotWeatherParams = $spotClimParams;
 if ($selectedYear !== 'All') {
     $spotWeatherWhere[] = 'dd.year_number = :yr';
     $spotWeatherParams[':yr'] = (int)$selectedYear;
+} else {
+    $spotWeatherWhere[] = 'dd.year_number BETWEEN 2016 AND 2021';
 }
 if ($selectedWeek !== 'All') {
     $spotWeatherWhere[] = '(FLOOR(DATEDIFF(dd.full_date, CONCAT(dd.year_number, \'-01-01\')) / 7) + 1) = :wk';
@@ -710,7 +712,7 @@ $severityClimate = $chartPayload['severity_climate'];
             <?php
               $wScope = in_array($selectedYear, ['2016', '2017', '2018', '2019'], true)
                 ? htmlspecialchars($selectedYear)
-                : ($selectedYear === 'All' ? '2016–2025' : 'No UPRI data for ' . htmlspecialchars($selectedYear));
+                : ($selectedYear === 'All' ? '2016–2019' : 'No UPRI data for ' . htmlspecialchars($selectedYear));
             ?>
             <?php if ($selectedLocation !== 'All'): ?>
               Cases &amp; deaths for <strong><?= htmlspecialchars($selectedLocation) ?></strong>; weather from <?= htmlspecialchars($spotlightWeatherRegion) ?> (<?= $wScope ?>)
@@ -1097,7 +1099,7 @@ $severityClimate = $chartPayload['severity_climate'];
       const yrStr = String(st.year);
       const wScope = ['2016', '2017', '2018', '2019'].includes(yrStr)
         ? esc(yrStr)
-        : (yrStr === 'All' ? '2016–2025' : `No UPRI data for ${esc(yrStr)}`);
+        : (yrStr === 'All' ? '2016–2019' : `No UPRI data for ${esc(yrStr)}`);
       document.getElementById('spotlightTitle').textContent = 'Area Spotlight: ' + st.spotlightTitle;
       document.getElementById('spotlightSub').innerHTML = st.location !== 'All'
         ? `Cases &amp; deaths for <strong>${esc(st.location)}</strong>; weather from ${esc(st.spotlightWeatherRegion)} (${wScope})`
