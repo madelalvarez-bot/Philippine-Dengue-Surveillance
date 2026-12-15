@@ -1,6 +1,11 @@
 <?php
 require_once __DIR__ . '/db.php';
 
+$forceRefresh = isset($_GET['refresh']) && $_GET['refresh'] === '1';
+$isAjax       = isset($_GET['ajax']) && $_GET['ajax'] === '1';
+$cacheTtl     = 3600;
+$cacheDir     = sys_get_temp_dir();
+
 // 1. Read & validate filter inputs
 $selectedIsland = $_GET['island'] ?? 'All';
 $allowedIslands = ['All', 'Luzon', 'Visayas', 'Mindanao'];
@@ -26,6 +31,42 @@ if (!in_array($granularity, ['year', 'quarter', 'month', 'week'], true)) {
 
 $cleanOnly = isset($_GET['clean_only']) && $_GET['clean_only'] === '1';
 
+$reqRegion   = $_GET['region'] ?? 'All';
+$reqLocation = $_GET['location'] ?? 'All';
+
+$dengueCacheKey = md5(json_encode([
+    $selectedIsland, $reqRegion, $reqLocation, $selectedYear, $selectedWeek, $granularity, $cleanOnly
+]));
+$dengueCacheFile = $cacheDir . '/dengue_dw_data_v2_' . $dengueCacheKey . '.json';
+$payload = null;
+if (!$forceRefresh && is_file($dengueCacheFile) && (time() - filemtime($dengueCacheFile)) < $cacheTtl) {
+    $payload = json_decode((string)file_get_contents($dengueCacheFile), true);
+}
+
+if (!is_array($payload) || !array_key_exists('kpi', $payload)) {
+// Two-way geo auto-sync: picking a city/province auto-selects its region & island; picking a region auto-selects its island
+if ($reqLocation !== 'All' && ($selectedIsland === 'All' || $reqRegion === 'All')) {
+    $geoUp = $pdo->prepare("
+        SELECT dr.island_group, dr.region_code
+        FROM fact_dengue_surveillance f
+        JOIN dim_location dl ON dl.location_key = f.location_key
+        JOIN dim_region dr ON dr.region_key = f.region_key
+        WHERE dl.locality_name = :loc
+        LIMIT 1
+    ");
+    $geoUp->execute([':loc' => $reqLocation]);
+    if ($gRow = $geoUp->fetch()) {
+        if ($selectedIsland === 'All') $selectedIsland = $gRow['island_group'];
+        if ($reqRegion === 'All') $reqRegion = $gRow['region_code'];
+    }
+} elseif ($reqRegion !== 'All' && $selectedIsland === 'All') {
+    $regUp = $pdo->prepare("SELECT island_group FROM dim_region WHERE region_code = :reg LIMIT 1");
+    $regUp->execute([':reg' => $reqRegion]);
+    if ($islFound = $regUp->fetchColumn()) {
+        $selectedIsland = $islFound;
+    }
+}
+
 // Load valid regions (filtered by island if chosen)
 if ($selectedIsland !== 'All') {
     $rListStmt = $pdo->prepare("SELECT region_code, region_name FROM dim_region WHERE island_group = :island ORDER BY region_code");
@@ -36,7 +77,7 @@ if ($selectedIsland !== 'All') {
 $regionOptions = $rListStmt->fetchAll();
 $validRegionCodes = array_column($regionOptions, 'region_code');
 
-$selectedRegion = $_GET['region'] ?? 'All';
+$selectedRegion = $reqRegion;
 if ($selectedRegion !== 'All' && !in_array($selectedRegion, $validRegionCodes, true)) {
     $selectedRegion = 'All';
 }
@@ -65,7 +106,7 @@ $locListStmt->execute($locOptParams);
 $locationOptions = $locListStmt->fetchAll();
 $validLocationNames = array_column($locationOptions, 'locality_name');
 
-$selectedLocation = $_GET['location'] ?? 'All';
+$selectedLocation = $reqLocation;
 if ($selectedLocation !== 'All' && !in_array($selectedLocation, $validLocationNames, true)) {
     $selectedLocation = 'All';
 }
@@ -238,9 +279,9 @@ $timeTrend = $trendStmt->fetchAll();
 
 // 8. Weekly Seasonality
 $epiStmt = $pdo->prepare("
-    SELECT w.epi_week, ROUND(AVG(w.week_cases), 0) AS avg_cases
+    SELECT w.epi_week, LEFT(MIN(w.month_name), 3) AS month_abbr, ROUND(AVG(w.week_cases), 0) AS avg_cases
     FROM (
-        SELECT dd.year_number, dd.epi_week, SUM(f.dengue_cases) AS week_cases
+        SELECT dd.year_number, dd.epi_week, MIN(dd.month_name) AS month_name, SUM(f.dengue_cases) AS week_cases
         FROM fact_dengue_surveillance f
         JOIN dim_region dr ON dr.region_key = f.region_key
         JOIN dim_location dl ON dl.location_key = f.location_key
@@ -331,6 +372,51 @@ $chartPayload = [
     'cfr_by_type' => $cfrByType,
     'severity_climate' => $severityClimate,
 ];
+
+$payload = [
+    'state' => [
+        'island' => $selectedIsland,
+        'region' => $selectedRegion,
+        'location' => $selectedLocation,
+        'year' => $selectedYear,
+        'week' => (string)$selectedWeek,
+        'granularity' => $granularity,
+        'clean_only' => $cleanOnly,
+        'spotlightTitle' => $spotlightTitle,
+        'spotlightWeatherRegion' => $spotlightWeatherRegion,
+    ],
+    'regionOptions' => $regionOptions,
+    'locationOptions' => $locationOptions,
+    'kpi' => $kpi,
+    'spotWeather' => $spotWeather,
+    'pivotRows' => $pivotRows,
+    'charts' => $chartPayload,
+];
+@file_put_contents($dengueCacheFile, json_encode($payload), LOCK_EX);
+} // end cache miss
+
+if ($isAjax) {
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode($payload, JSON_NUMERIC_CHECK | JSON_UNESCAPED_SLASHES);
+    exit;
+}
+
+$selectedRegion = $payload['state']['region'];
+$selectedLocation = $payload['state']['location'];
+$spotlightWeatherRegion = $payload['state']['spotlightWeatherRegion'];
+$spotlightTitle = $payload['state']['spotlightTitle'];
+$regionOptions = $payload['regionOptions'];
+$locationOptions = $payload['locationOptions'];
+$kpi = $payload['kpi'];
+$spotWeather = $payload['spotWeather'];
+$pivotRows = $payload['pivotRows'];
+$chartPayload = $payload['charts'];
+$regional = $chartPayload['regional'];
+$topLocalities = $chartPayload['top_localities'];
+$timeTrend = $chartPayload['time_trend'];
+$epiWeeks = $chartPayload['epi_weeks'];
+$cfrByType = $chartPayload['cfr_by_type'];
+$severityClimate = $chartPayload['severity_climate'];
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -375,6 +461,8 @@ $chartPayload = [
       *, *::before, *::after { transition: none !important; animation: none !important; }
     }
     .container { max-width: 1340px; margin: 0 auto; }
+    .is-loading .spot-grid, .is-loading .grid { opacity: 0.65; transition: opacity 0.12s ease; }
+    .hidden { display: none !important; }
     header {
       display: flex;
       flex-wrap: wrap;
@@ -548,7 +636,7 @@ $chartPayload = [
     <form class="filter-bar" method="get" id="filterForm">
       <div class="filter-group">
         <label for="island">Island Group</label>
-        <select name="island" id="island" onchange="this.form.submit()">
+        <select name="island" id="island">
           <?php foreach ($allowedIslands as $isl): ?>
             <option value="<?= htmlspecialchars($isl) ?>" <?= $selectedIsland === $isl ? 'selected' : '' ?>>
               <?= $isl === 'All' ? 'All Islands' : htmlspecialchars($isl) ?>
@@ -558,7 +646,7 @@ $chartPayload = [
       </div>
       <div class="filter-group md">
         <label for="region">Region</label>
-        <select name="region" id="region" onchange="this.form.submit()">
+        <select name="region" id="region">
           <option value="All">All Regions</option>
           <?php foreach ($regionOptions as $r): ?>
             <option value="<?= htmlspecialchars($r['region_code']) ?>" <?= $selectedRegion === $r['region_code'] ? 'selected' : '' ?>>
@@ -571,7 +659,7 @@ $chartPayload = [
         <label for="locationSearch">City or Province</label>
         <div class="combo-row">
           <input type="text" id="locationSearch" placeholder="Type to search..." autocomplete="off" />
-          <select name="location" id="location" onchange="this.form.submit()">
+          <select name="location" id="location">
             <option value="All">All Cities &amp; Provinces</option>
             <?php foreach ($locationOptions as $loc): ?>
               <option value="<?= htmlspecialchars($loc['locality_name']) ?>" <?= $selectedLocation === $loc['locality_name'] ? 'selected' : '' ?>>
@@ -583,7 +671,7 @@ $chartPayload = [
       </div>
       <div class="filter-group">
         <label for="year">Year</label>
-        <select name="year" id="year" onchange="this.form.submit()">
+        <select name="year" id="year">
           <?php foreach ($allowedYears as $yr): ?>
             <option value="<?= htmlspecialchars($yr) ?>" <?= $selectedYear === $yr ? 'selected' : '' ?>>
               <?= $yr === 'All' ? 'All (2016–2021)' : htmlspecialchars($yr) ?>
@@ -595,7 +683,7 @@ $chartPayload = [
         <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;">
           <div style="display:flex;align-items:center;gap:8px;">
             <label for="week" style="color:var(--subtle);font-size:0.82rem;font-weight:600;">Epi Week</label>
-            <select name="week" id="week" class="inline-select" onchange="this.form.submit()">
+            <select name="week" id="week" class="inline-select">
               <option value="All">All Weeks</option>
               <?php for ($w = 1; $w <= 53; $w++): ?>
                 <option value="<?= $w ?>" <?= ((string)$selectedWeek === (string)$w) ? 'selected' : '' ?>>Week <?= $w ?></option>
@@ -603,18 +691,18 @@ $chartPayload = [
             </select>
           </div>
           <label class="check-label">
-            <input type="checkbox" name="clean_only" value="1" <?= $cleanOnly ? 'checked' : '' ?> onchange="this.form.submit()" />
+            <input type="checkbox" name="clean_only" id="cleanOnly" value="1" <?= $cleanOnly ? 'checked' : '' ?> />
             Verified records only (exclude deaths &gt; cases)
           </label>
         </div>
-        <a href="index.php" class="reset-link">Reset Filters</a>
+        <a href="index.php" id="resetFilters" class="reset-link">Reset Filters</a>
       </div>
 
       <!-- Area Spotlight -->
       <section class="spotlight" style="grid-column: span 12; margin: 4px 0 0 0; border: 0; padding: 12px 0 0 0; border-top: 1px solid var(--border); border-radius: 0;">
         <div class="spotlight-head">
-          <h2>Area Spotlight: <?= htmlspecialchars($spotlightTitle) ?></h2>
-          <span>
+          <h2 id="spotlightTitle">Area Spotlight: <?= htmlspecialchars($spotlightTitle) ?></h2>
+          <span id="spotlightSub">
             <?php if ($selectedLocation !== 'All'): ?>
               Cases &amp; deaths for <strong><?= htmlspecialchars($selectedLocation) ?></strong>; weather from <?= htmlspecialchars($spotlightWeatherRegion) ?> (2016–2025)
             <?php else: ?>
@@ -625,32 +713,32 @@ $chartPayload = [
         <div class="spot-grid">
           <div class="spot-item">
             <div class="label">Total Dengue Cases</div>
-            <div class="val"><?= number_format((int)$kpi['total_doh_cases']) ?></div>
-            <div class="hint"><?= (int)$kpi['active_localities'] ?> area(s) across <?= (int)$kpi['active_regions'] ?> region(s)</div>
+            <div class="val" id="spotCases"><?= number_format((int)$kpi['total_doh_cases']) ?></div>
+            <div class="hint" id="spotAreas"><?= (int)$kpi['active_localities'] ?> area(s) across <?= (int)$kpi['active_regions'] ?> region(s)</div>
           </div>
           <div class="spot-item">
             <div class="label">Reported Deaths</div>
-            <div class="val"><?= number_format((int)$kpi['total_doh_deaths']) ?></div>
-            <div class="hint">Death rate: <?= htmlspecialchars((string)($kpi['overall_cfr_pct'] ?? 0)) ?>%</div>
+            <div class="val" id="spotDeaths"><?= number_format((int)$kpi['total_doh_deaths']) ?></div>
+            <div class="hint" id="spotCfr">Death rate: <?= htmlspecialchars((string)($kpi['overall_cfr_pct'] ?? 0)) ?>%</div>
           </div>
           <div class="spot-item">
             <div class="label">Critical Outbreak Weeks</div>
-            <div class="val" style="color: var(--alert);"><?= number_format((int)$kpi['critical_weeks']) ?></div>
+            <div class="val" id="spotCritical" style="color: var(--alert);"><?= number_format((int)$kpi['critical_weeks']) ?></div>
             <div class="hint">Weeks with 200+ cases</div>
           </div>
           <div class="spot-item">
             <div class="label">Avg Weekly Rainfall</div>
-            <div class="val" style="color: var(--blue);"><?= htmlspecialchars((string)($spotWeather['avg_rain'] ?? 'N/A')) ?> mm</div>
-            <div class="hint"><?= $spotlightWeatherRegion !== 'All' ? htmlspecialchars($spotlightWeatherRegion) . ' avg' : 'National avg' ?></div>
+            <div class="val" id="spotRain" style="color: var(--blue);"><?= htmlspecialchars((string)($spotWeather['avg_rain'] ?? 'N/A')) ?> mm</div>
+            <div class="hint" id="spotRainHint"><?= $spotlightWeatherRegion !== 'All' ? htmlspecialchars($spotlightWeatherRegion) . ' avg' : 'National avg' ?></div>
           </div>
           <div class="spot-item">
             <div class="label">Avg Temperature</div>
-            <div class="val" style="color: var(--amber);"><?= htmlspecialchars((string)($spotWeather['avg_temp'] ?? 'N/A')) ?> °C</div>
+            <div class="val" id="spotTemp" style="color: var(--amber);"><?= htmlspecialchars((string)($spotWeather['avg_temp'] ?? 'N/A')) ?> °C</div>
             <div class="hint">ERA5-Land regional mean</div>
           </div>
           <div class="spot-item">
             <div class="label">Avg Specific Humidity</div>
-            <div class="val" style="color: var(--teal);"><?= htmlspecialchars((string)($spotWeather['avg_humidity'] ?? 'N/A')) ?></div>
+            <div class="val" id="spotHum" style="color: var(--teal);"><?= htmlspecialchars((string)($spotWeather['avg_humidity'] ?? 'N/A')) ?></div>
             <div class="hint">g/kg moisture in air</div>
           </div>
         </div>
@@ -665,11 +753,8 @@ $chartPayload = [
             </div>
           </div>
           <div class="chart-wrap tall">
-            <?php if (empty($regional)): ?>
-              <div class="empty-state">No surveillance records match your current filters.</div>
-            <?php else: ?>
-              <canvas id="regionalChart"></canvas>
-            <?php endif; ?>
+            <canvas id="regionalChart" class="<?= empty($regional) ? 'hidden' : '' ?>"></canvas>
+            <div class="empty-state <?= empty($regional) ? '' : 'hidden' ?>" id="regionalEmpty">No surveillance records match your current filters.</div>
           </div>
         </div>
 
@@ -677,15 +762,12 @@ $chartPayload = [
           <div class="card-head">
             <div>
               <div class="card-title">Top 15 Cities &amp; Provinces</div>
-              <div class="card-sub">Terracotta = City, Blue = Province (with critical outbreak weeks)</div>
+              <div class="card-sub">Orange = City, Blue = Province (with critical outbreak weeks)</div>
             </div>
           </div>
           <div class="chart-wrap tall">
-            <?php if (empty($topLocalities)): ?>
-              <div class="empty-state">No city or province records match your current filters.</div>
-            <?php else: ?>
-              <canvas id="topLocsChart"></canvas>
-            <?php endif; ?>
+            <canvas id="topLocsChart" class="<?= empty($topLocalities) ? 'hidden' : '' ?>"></canvas>
+            <div class="empty-state <?= empty($topLocalities) ? '' : 'hidden' ?>" id="topLocsEmpty">No city or province records match your current filters.</div>
           </div>
         </div>
 
@@ -693,9 +775,9 @@ $chartPayload = [
           <div class="card-head">
             <div>
               <div class="card-title">Case Trend Over Time</div>
-              <div class="card-sub">Grouped <?= $granularity === 'year' ? 'by year' : ($granularity === 'month' ? 'by month' : ($granularity === 'week' ? 'by week' : 'every 3 months')) ?></div>
+              <div class="card-sub" id="trendSub">Grouped <?= $granularity === 'year' ? 'by year' : ($granularity === 'month' ? 'by month' : ($granularity === 'week' ? 'by week' : 'every 3 months')) ?></div>
             </div>
-            <select name="granularity" id="granularity" class="inline-select" aria-label="Trend timeline grouping" onchange="this.form.submit()">
+            <select name="granularity" id="granularity" class="inline-select" aria-label="Trend timeline grouping">
               <option value="year" <?= $granularity === 'year' ? 'selected' : '' ?>>Yearly</option>
               <option value="quarter" <?= $granularity === 'quarter' ? 'selected' : '' ?>>Quarterly</option>
               <option value="month" <?= $granularity === 'month' ? 'selected' : '' ?>>Monthly</option>
@@ -703,11 +785,8 @@ $chartPayload = [
             </select>
           </div>
           <div class="chart-wrap">
-            <?php if (empty($timeTrend)): ?>
-              <div class="empty-state">No timeline data for the selected filters.</div>
-            <?php else: ?>
-              <canvas id="trendChart"></canvas>
-            <?php endif; ?>
+            <canvas id="trendChart" class="<?= empty($timeTrend) ? 'hidden' : '' ?>"></canvas>
+            <div class="empty-state <?= empty($timeTrend) ? '' : 'hidden' ?>" id="trendEmpty">No timeline data for the selected filters.</div>
           </div>
         </div>
 
@@ -715,7 +794,7 @@ $chartPayload = [
           <div class="card-head">
             <div>
               <div class="card-title">Seasonal Peak by Epidemiological Week</div>
-              <div class="card-sub">Average weekly cases (Weeks 1–53; terracotta marks rainy season)</div>
+              <div class="card-sub">Average weekly cases (Weeks 1–53; orange marks rainy season)</div>
             </div>
           </div>
           <div class="chart-wrap"><canvas id="epiWeekChart"></canvas></div>
@@ -740,7 +819,7 @@ $chartPayload = [
                   <th class="num">Annual Total</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody id="pivotTableBody">
                 <?php foreach ($pivotRows as $p): ?>
                   <tr>
                     <td><strong><?= (int)$p['yr'] ?></strong></td>
@@ -773,7 +852,7 @@ $chartPayload = [
                 <th class="num">Death Rate</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody id="cfrTableBody">
               <?php foreach ($cfrByType as $row): ?>
                 <tr>
                   <td><strong><?= htmlspecialchars($row['locality_type']) ?>s</strong></td>
@@ -804,7 +883,7 @@ $chartPayload = [
                 <th class="num">Humidity</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody id="climateTableBody">
               <?php foreach ($severityClimate as $row): ?>
                 <tr>
                   <td><strong><?= htmlspecialchars($row['tier_label']) ?></strong></td>
@@ -821,148 +900,331 @@ $chartPayload = [
     </form>
 
     <footer>
-      <span>Data quality flags in view: <?= number_format((int)$kpi['total_rows']) ?> rows (<?= number_format((int)$kpi['zero_case_rows']) ?> zero-case, <?= number_format((int)$kpi['anomaly_rows']) ?> deaths &gt; cases, <?= number_format((int)$kpi['missing_death_rows']) ?> missing deaths)</span>
+      <span id="footerQuality">Data quality flags in view: <?= number_format((int)$kpi['total_rows']) ?> rows (<?= number_format((int)$kpi['zero_case_rows']) ?> zero-case, <?= number_format((int)$kpi['anomaly_rows']) ?> deaths &gt; cases, <?= number_format((int)$kpi['missing_death_rows']) ?> missing deaths)</span>
       <span>Sources: DOH Epidemiology Bureau (2016–2021) and UPRI (2016–2025)</span>
     </footer>
   </div>
 
   <script>
-    (function () {
-      const searchInput = document.getElementById('locationSearch');
-      const locSelect = document.getElementById('location');
-      if (!searchInput || !locSelect) return;
-
-      const allOptions = Array.from(locSelect.options).map(opt => ({
-        value: opt.value, text: opt.text, selected: opt.selected
-      }));
-
-      searchInput.addEventListener('input', () => {
-        const q = searchInput.value.trim().toLowerCase();
-        const currentVal = locSelect.value;
-        locSelect.innerHTML = '';
-        allOptions.filter(o => o.value === 'All' || o.text.toLowerCase().includes(q)).forEach(o => {
-          const opt = document.createElement('option');
-          opt.value = o.value;
-          opt.text = o.text;
-          if (o.value === currentVal) opt.selected = true;
-          locSelect.appendChild(opt);
-        });
-      });
-
-      searchInput.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          const firstMatch = Array.from(locSelect.options).find(o => o.value !== 'All');
-          if (firstMatch) { locSelect.value = firstMatch.value; locSelect.form.submit(); }
-        }
-      });
-    })();
-
-    const D = <?= json_encode($chartPayload, JSON_NUMERIC_CHECK) ?>;
+    const INITIAL_PAYLOAD = <?= json_encode($payload, JSON_NUMERIC_CHECK | JSON_UNESCAPED_SLASHES) ?>;
     const css = getComputedStyle(document.documentElement);
     const tok = (name) => css.getPropertyValue(name).trim();
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const fmtInt = (v) => Number(v || 0).toLocaleString();
+    const esc = (s) => String(s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 
     Chart.defaults.color = tok('--muted');
     Chart.defaults.borderColor = tok('--border');
     Chart.defaults.font.family = tok('--font-sans');
     if (reduceMotion) Chart.defaults.animation = false;
 
-    const regEl = document.getElementById('regionalChart');
-    if (regEl) new Chart(regEl, {
-      type: 'bar',
-      data: {
-        labels: D.regional.map(r => `${r.region_name} (${r.region_code})`),
-        datasets: [{ label: 'Cases', data: D.regional.map(r => r.total_cases), backgroundColor: tok('--teal'), borderRadius: 4 }]
-      },
-      options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
-    });
+    let allLocOptions = INITIAL_PAYLOAD.locationOptions.map(l => ({
+      value: l.locality_name,
+      text: `${l.locality_name} (${l.locality_type})`
+    }));
 
-    const locEl = document.getElementById('topLocsChart');
-    if (locEl) new Chart(locEl, {
-      type: 'bar',
-      data: {
-        labels: D.top_localities.map(l => `${l.locality_name} (${l.critical_weeks} crit wks)`),
-        datasets: [{
-          label: 'Cases',
-          data: D.top_localities.map(l => l.total_cases),
-          backgroundColor: D.top_localities.map(l => l.locality_type === 'City' ? tok('--alert') : tok('--blue')),
-          borderRadius: 4
-        }]
-      },
-      options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
+    const memCache = new Map();
+    const getFilterParams = () => ({
+      island: document.getElementById('island').value,
+      region: document.getElementById('region').value,
+      location: document.getElementById('location').value,
+      year: document.getElementById('year').value,
+      week: document.getElementById('week').value,
+      granularity: document.getElementById('granularity').value,
+      clean_only: document.getElementById('cleanOnly').checked ? '1' : '0'
     });
+    const cacheKey = (p) => [p.island, p.region, p.location, p.year, p.week, p.granularity, p.clean_only].join('|');
+    memCache.set(cacheKey(INITIAL_PAYLOAD.state), INITIAL_PAYLOAD);
 
-    const trendEl = document.getElementById('trendChart');
-    if (trendEl) new Chart(trendEl, {
-      type: 'line',
-      data: {
-        labels: D.time_trend.map(t => t.period),
-        datasets: [{
-          label: 'Cases',
-          data: D.time_trend.map(t => t.total_cases),
-          borderColor: tok('--blue'),
-          backgroundColor: tok('--blue-tint'),
-          fill: true,
-          tension: 0.25
-        }]
-      },
-      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
-    });
+    function filterLocationDropdown() {
+      const searchInput = document.getElementById('locationSearch');
+      const locSelect = document.getElementById('location');
+      const q = searchInput.value.trim().toLowerCase();
+      const currentVal = locSelect.value;
+      locSelect.innerHTML = '<option value="All">All Cities &amp; Provinces</option>';
+      allLocOptions.filter(o => o.text.toLowerCase().includes(q)).forEach(o => {
+        const opt = document.createElement('option');
+        opt.value = o.value;
+        opt.textContent = o.text;
+        if (o.value === currentVal) opt.selected = true;
+        locSelect.appendChild(opt);
+      });
+    }
 
-    new Chart(document.getElementById('epiWeekChart'), {
-      type: 'bar',
-      data: {
-        labels: D.epi_weeks.map(w => `Wk ${w.epi_week}`),
-        datasets: [{
-          label: 'Avg Cases',
-          data: D.epi_weeks.map(w => w.avg_cases),
-          backgroundColor: D.epi_weeks.map(w => (w.epi_week >= 23 && w.epi_week <= 48) ? tok('--alert') : tok('--slate-bar')),
-          borderRadius: 2
-        }]
-      },
-      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
-    });
+    const charts = {};
+    function initCharts(D) {
+      charts.regional = new Chart(document.getElementById('regionalChart'), {
+        type: 'bar',
+        data: {
+          labels: D.regional.map(r => `${r.region_name} (${r.region_code})`),
+          datasets: [{ label: 'Cases', data: D.regional.map(r => r.total_cases), backgroundColor: tok('--teal'), borderRadius: 4 }]
+        },
+        options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, animation: { duration: 240 }, plugins: { legend: { display: false } } }
+      });
 
-    new Chart(document.getElementById('cfrChart'), {
-      type: 'bar',
-      data: {
-        labels: D.cfr_by_type.map(c => `${c.locality_type}s`),
-        datasets: [{
-          label: 'Death Rate (%)',
-          data: D.cfr_by_type.map(c => c.aggregate_cfr_pct),
-          backgroundColor: [tok('--rose'), tok('--teal')],
-          borderRadius: 6,
-          barThickness: 48
-        }]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: { legend: { display: false } },
-        scales: { y: { beginAtZero: true, title: { display: true, text: 'Death Rate (%)' } } }
-      }
-    });
+      charts.topLocs = new Chart(document.getElementById('topLocsChart'), {
+        type: 'bar',
+        data: {
+          labels: D.top_localities.map(l => `${l.locality_name} (${l.critical_weeks} crit wks)`),
+          datasets: [{
+            label: 'Cases',
+            data: D.top_localities.map(l => l.total_cases),
+            backgroundColor: D.top_localities.map(l => l.locality_type === 'City' ? tok('--alert') : tok('--blue')),
+            borderRadius: 4
+          }]
+        },
+        options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, animation: { duration: 240 }, plugins: { legend: { display: false } } }
+      });
 
-    new Chart(document.getElementById('climateTierChart'), {
-      type: 'bar',
-      data: {
-        labels: D.severity_climate.map(s => s.tier_label),
-        datasets: [
-          { label: 'Avg Rain (mm)', data: D.severity_climate.map(s => s.avg_rainfall_mm), backgroundColor: tok('--blue'), borderRadius: 4, yAxisID: 'y' },
-          { label: 'Avg Temp (°C)', data: D.severity_climate.map(s => s.avg_temp_c), type: 'line', borderColor: tok('--amber'), backgroundColor: tok('--amber'), yAxisID: 'y1' },
-          { label: 'Avg Humidity', data: D.severity_climate.map(s => s.avg_humidity), type: 'line', borderColor: tok('--teal'), backgroundColor: tok('--teal'), yAxisID: 'y1' }
-        ]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        scales: {
-          y: { position: 'left', title: { display: true, text: 'Rainfall (mm)' } },
-          y1: { position: 'right', title: { display: true, text: 'Temp (°C) / Humidity' }, grid: { display: false } }
+      charts.trend = new Chart(document.getElementById('trendChart'), {
+        type: 'line',
+        data: {
+          labels: D.time_trend.map(t => t.period),
+          datasets: [{
+            label: 'Cases',
+            data: D.time_trend.map(t => t.total_cases),
+            borderColor: tok('--blue'),
+            backgroundColor: tok('--blue-tint'),
+            fill: true,
+            tension: 0.25
+          }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, animation: { duration: 240 }, plugins: { legend: { display: false } } }
+      });
+
+      charts.epiWeek = new Chart(document.getElementById('epiWeekChart'), {
+        type: 'bar',
+        data: {
+          labels: D.epi_weeks.map(w => `Wk ${w.epi_week} (${w.month_abbr || ''})`),
+          datasets: [{
+            label: 'Avg Cases',
+            data: D.epi_weeks.map(w => w.avg_cases),
+            backgroundColor: D.epi_weeks.map(w => (w.epi_week >= 23 && w.epi_week <= 48) ? tok('--alert') : tok('--slate-bar')),
+            borderRadius: 2
+          }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, animation: { duration: 240 }, plugins: { legend: { display: false } } }
+      });
+
+      charts.cfr = new Chart(document.getElementById('cfrChart'), {
+        type: 'bar',
+        data: {
+          labels: D.cfr_by_type.map(c => `${c.locality_type}s`),
+          datasets: [{
+            label: 'Death Rate (%)',
+            data: D.cfr_by_type.map(c => c.aggregate_cfr_pct),
+            backgroundColor: [tok('--rose'), tok('--teal')],
+            borderRadius: 6,
+            barThickness: 48
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: { duration: 240 },
+          plugins: { legend: { display: false } },
+          scales: { y: { beginAtZero: true, title: { display: true, text: 'Death Rate (%)' } } }
         }
+      });
+
+      charts.climateTier = new Chart(document.getElementById('climateTierChart'), {
+        type: 'bar',
+        data: {
+          labels: D.severity_climate.map(s => s.tier_label),
+          datasets: [
+            { label: 'Avg Rain (mm)', data: D.severity_climate.map(s => s.avg_rainfall_mm), backgroundColor: tok('--blue'), borderRadius: 4, yAxisID: 'y' },
+            { label: 'Avg Temp (°C)', data: D.severity_climate.map(s => s.avg_temp_c), type: 'line', borderColor: tok('--amber'), backgroundColor: tok('--amber'), yAxisID: 'y1' },
+            { label: 'Avg Humidity', data: D.severity_climate.map(s => s.avg_humidity), type: 'line', borderColor: tok('--teal'), backgroundColor: tok('--teal'), yAxisID: 'y1' }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: { duration: 240 },
+          scales: {
+            y: { position: 'left', title: { display: true, text: 'Rainfall (mm)' } },
+            y1: { position: 'right', title: { display: true, text: 'Temp (°C) / Humidity' }, grid: { display: false } }
+          }
+        }
+      });
+    }
+
+    function renderPayload(p) {
+      const st = p.state;
+      const k = p.kpi;
+      const w = p.spotWeather || {};
+      const D = p.charts;
+
+      // Sync cascading dropdowns (both top-down and bottom-up)
+      document.getElementById('island').value = st.island;
+      const regSelect = document.getElementById('region');
+      regSelect.innerHTML = '<option value="All">All Regions</option>';
+      p.regionOptions.forEach(r => {
+        const opt = document.createElement('option');
+        opt.value = r.region_code;
+        opt.textContent = `${r.region_code} – ${r.region_name}`;
+        if (r.region_code === st.region) opt.selected = true;
+        regSelect.appendChild(opt);
+      });
+
+      allLocOptions = p.locationOptions.map(l => ({
+        value: l.locality_name,
+        text: `${l.locality_name} (${l.locality_type})`
+      }));
+      const locSelect = document.getElementById('location');
+      locSelect.innerHTML = '<option value="All">All Cities &amp; Provinces</option>';
+      allLocOptions.forEach(o => {
+        const opt = document.createElement('option');
+        opt.value = o.value;
+        opt.textContent = o.text;
+        if (o.value === st.location) opt.selected = true;
+        locSelect.appendChild(opt);
+      });
+      if (document.getElementById('locationSearch').value.trim() !== '') {
+        filterLocationDropdown();
+      }
+
+      // Spotlight
+      document.getElementById('spotlightTitle').textContent = 'Area Spotlight: ' + st.spotlightTitle;
+      document.getElementById('spotlightSub').innerHTML = st.location !== 'All'
+        ? `Cases &amp; deaths for <strong>${esc(st.location)}</strong>; weather from ${esc(st.spotlightWeatherRegion)} (2016–2025)`
+        : `Surveillance from DOH (${st.year === 'All' ? '2016–2021' : esc(st.year)}), weather from UPRI (2016–2025)`;
+      document.getElementById('spotCases').textContent = fmtInt(k.total_doh_cases);
+      document.getElementById('spotAreas').textContent = `${k.active_localities} area(s) across ${k.active_regions} region(s)`;
+      document.getElementById('spotDeaths').textContent = fmtInt(k.total_doh_deaths);
+      document.getElementById('spotCfr').textContent = `Death rate: ${k.overall_cfr_pct ?? 0}%`;
+      document.getElementById('spotCritical').textContent = fmtInt(k.critical_weeks);
+      document.getElementById('spotRain').textContent = `${w.avg_rain ?? 'N/A'} mm`;
+      document.getElementById('spotRainHint').textContent = st.spotlightWeatherRegion !== 'All' ? `${st.spotlightWeatherRegion} avg` : 'National avg';
+      document.getElementById('spotTemp').textContent = `${w.avg_temp ?? 'N/A'} °C`;
+      document.getElementById('spotHum').textContent = `${w.avg_humidity ?? 'N/A'}`;
+
+      const granLabels = { year: 'by year', month: 'by month', week: 'by week', quarter: 'every 3 months' };
+      document.getElementById('trendSub').textContent = 'Grouped ' + (granLabels[st.granularity] || 'every 3 months');
+
+      // Tables
+      document.getElementById('pivotTableBody').innerHTML = p.pivotRows.map(r =>
+        `<tr><td><strong>${r.yr}</strong></td><td class="num">${fmtInt(r.q1)}</td><td class="num">${fmtInt(r.q2)}</td><td class="num"><strong>${fmtInt(r.q3)}</strong></td><td class="num">${fmtInt(r.q4)}</td><td class="num"><strong>${fmtInt(r.total_cases)}</strong></td></tr>`
+      ).join('');
+      document.getElementById('cfrTableBody').innerHTML = D.cfr_by_type.map(r =>
+        `<tr><td><strong>${esc(r.locality_type)}s</strong></td><td class="num">${fmtInt(r.total_cases)}</td><td class="num">${fmtInt(r.total_deaths)}</td><td class="num"><strong>${r.aggregate_cfr_pct}%</strong></td></tr>`
+      ).join('');
+      document.getElementById('climateTableBody').innerHTML = D.severity_climate.map(r =>
+        `<tr><td><strong>${esc(r.tier_label)}</strong></td><td class="num">${fmtInt(r.avg_cases)}</td><td class="num">${r.avg_rainfall_mm}</td><td class="num">${r.avg_temp_c}</td><td class="num">${r.avg_humidity}</td></tr>`
+      ).join('');
+      document.getElementById('footerQuality').textContent =
+        `Data quality flags in view: ${fmtInt(k.total_rows)} rows (${fmtInt(k.zero_case_rows)} zero-case, ${fmtInt(k.anomaly_rows)} deaths > cases, ${fmtInt(k.missing_death_rows)} missing deaths)`;
+
+      // Charts
+      const toggle = (canvasId, emptyId, hasData) => {
+        document.getElementById(canvasId).classList.toggle('hidden', !hasData);
+        document.getElementById(emptyId).classList.toggle('hidden', hasData);
+      };
+
+      toggle('regionalChart', 'regionalEmpty', D.regional.length > 0);
+      charts.regional.data.labels = D.regional.map(r => `${r.region_name} (${r.region_code})`);
+      charts.regional.data.datasets[0].data = D.regional.map(r => r.total_cases);
+      charts.regional.update();
+
+      toggle('topLocsChart', 'topLocsEmpty', D.top_localities.length > 0);
+      charts.topLocs.data.labels = D.top_localities.map(l => `${l.locality_name} (${l.critical_weeks} crit wks)`);
+      charts.topLocs.data.datasets[0].data = D.top_localities.map(l => l.total_cases);
+      charts.topLocs.data.datasets[0].backgroundColor = D.top_localities.map(l => l.locality_type === 'City' ? tok('--alert') : tok('--blue'));
+      charts.topLocs.update();
+
+      toggle('trendChart', 'trendEmpty', D.time_trend.length > 0);
+      charts.trend.data.labels = D.time_trend.map(t => t.period);
+      charts.trend.data.datasets[0].data = D.time_trend.map(t => t.total_cases);
+      charts.trend.update();
+
+      charts.epiWeek.data.labels = D.epi_weeks.map(w => `Wk ${w.epi_week} (${w.month_abbr || ''})`);
+      charts.epiWeek.data.datasets[0].data = D.epi_weeks.map(w => w.avg_cases);
+      charts.epiWeek.data.datasets[0].backgroundColor = D.epi_weeks.map(w => (w.epi_week >= 23 && w.epi_week <= 48) ? tok('--alert') : tok('--slate-bar'));
+      charts.epiWeek.update();
+
+      charts.cfr.data.labels = D.cfr_by_type.map(c => `${c.locality_type}s`);
+      charts.cfr.data.datasets[0].data = D.cfr_by_type.map(c => c.aggregate_cfr_pct);
+      charts.cfr.update();
+
+      charts.climateTier.data.labels = D.severity_climate.map(s => s.tier_label);
+      charts.climateTier.data.datasets[0].data = D.severity_climate.map(s => s.avg_rainfall_mm);
+      charts.climateTier.data.datasets[1].data = D.severity_climate.map(s => s.avg_temp_c);
+      charts.climateTier.data.datasets[2].data = D.severity_climate.map(s => s.avg_humidity);
+      charts.climateTier.update();
+    }
+
+    async function applyDengueFilters() {
+      const p = getFilterParams();
+      const qs = new URLSearchParams();
+      if (p.island !== 'All') qs.set('island', p.island);
+      if (p.region !== 'All') qs.set('region', p.region);
+      if (p.location !== 'All') qs.set('location', p.location);
+      if (p.year !== 'All') qs.set('year', p.year);
+      if (p.week !== 'All') qs.set('week', p.week);
+      if (p.granularity !== 'quarter') qs.set('granularity', p.granularity);
+      if (p.clean_only === '1') qs.set('clean_only', '1');
+      history.replaceState(null, '', qs.toString() ? ('?' + qs.toString()) : 'index.php');
+
+      const key = cacheKey(p);
+      if (memCache.has(key)) {
+        renderPayload(memCache.get(key));
+        return;
+      }
+
+      const form = document.getElementById('filterForm');
+      form.classList.add('is-loading');
+      try {
+        qs.set('ajax', '1');
+        const res = await fetch('index.php?' + qs.toString());
+        const data = await res.json();
+        memCache.set(key, data);
+        memCache.set(cacheKey(data.state), data);
+        renderPayload(data);
+      } finally {
+        form.classList.remove('is-loading');
+      }
+    }
+
+    document.getElementById('locationSearch').addEventListener('input', filterLocationDropdown);
+    document.getElementById('locationSearch').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const locSelect = document.getElementById('location');
+        const firstMatch = Array.from(locSelect.options).find(o => o.value !== 'All');
+        if (firstMatch) { locSelect.value = firstMatch.value; applyDengueFilters(); }
       }
     });
+
+    document.getElementById('island').addEventListener('change', () => {
+      document.getElementById('region').value = 'All';
+      document.getElementById('location').value = 'All';
+      applyDengueFilters();
+    });
+    document.getElementById('region').addEventListener('change', () => {
+      document.getElementById('location').value = 'All';
+      applyDengueFilters();
+    });
+    ['location', 'year', 'week', 'granularity', 'cleanOnly'].forEach(id => {
+      document.getElementById(id).addEventListener('change', applyDengueFilters);
+    });
+    document.getElementById('filterForm').addEventListener('submit', e => {
+      e.preventDefault();
+      applyDengueFilters();
+    });
+    document.getElementById('resetFilters').addEventListener('click', e => {
+      e.preventDefault();
+      document.getElementById('island').value = 'All';
+      document.getElementById('region').value = 'All';
+      document.getElementById('location').value = 'All';
+      document.getElementById('locationSearch').value = '';
+      document.getElementById('year').value = 'All';
+      document.getElementById('week').value = 'All';
+      document.getElementById('granularity').value = 'quarter';
+      document.getElementById('cleanOnly').checked = false;
+      applyDengueFilters();
+    });
+
+    initCharts(INITIAL_PAYLOAD.charts);
   </script>
 </body>
 </html>

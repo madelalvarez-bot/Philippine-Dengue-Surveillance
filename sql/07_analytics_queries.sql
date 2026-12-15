@@ -130,3 +130,70 @@ JOIN dim_region dr ON dr.region_key = fc.region_key
 WHERE fc.plausibility_flag = 0
 GROUP BY dr.region_code, fc.is_peak_season_flag
 ORDER BY dr.region_code, fc.is_peak_season_flag DESC;
+
+-- ============================================================================
+-- OLAP Operations (Section X / Appendix A)
+-- ============================================================================
+
+-- 1. Roll-up: Weekly cases and deaths aggregated by year + grand total
+SELECT
+    dd.year_number,
+    COUNT(*)                         AS report_rows,
+    SUM(f.dengue_cases)              AS total_cases,
+    SUM(COALESCE(f.dengue_deaths,0)) AS total_deaths
+FROM fact_dengue_surveillance f
+JOIN dim_date dd ON dd.date_key = f.date_key
+GROUP BY dd.year_number WITH ROLLUP;
+
+-- 2. Drill-down: 2019 broken down by quarter and month
+SELECT
+    dd.quarter_number,
+    dd.month_number,
+    dd.month_name,
+    SUM(f.dengue_cases) AS total_cases
+FROM fact_dengue_surveillance f
+JOIN dim_date dd ON dd.date_key = f.date_key
+WHERE dd.year_number = 2019
+GROUP BY dd.quarter_number, dd.month_number, dd.month_name
+ORDER BY dd.quarter_number, dd.month_number;
+
+-- 3. Slice: Visayas island group regions
+SELECT
+    dr.region_code,
+    dr.region_name,
+    SUM(f.dengue_cases) AS total_cases
+FROM fact_dengue_surveillance f
+JOIN dim_region dr ON dr.region_key = f.region_key
+WHERE dr.island_group = 'Visayas'
+GROUP BY dr.region_code, dr.region_name
+ORDER BY total_cases DESC;
+
+-- 4. Dice: 2018-2019, Luzon & Visayas, Cities with >= 3,000 cases
+SELECT
+    dd.year_number,
+    dr.island_group,
+    dl.locality_name,
+    SUM(f.dengue_cases) AS total_cases
+FROM fact_dengue_surveillance f
+JOIN dim_date     dd ON dd.date_key     = f.date_key
+JOIN dim_region   dr ON dr.region_key   = f.region_key
+JOIN dim_location dl ON dl.location_key = f.location_key
+WHERE dd.year_number IN (2018, 2019)
+  AND dr.island_group IN ('Luzon', 'Visayas')
+  AND dl.locality_type = 'City'
+GROUP BY dd.year_number, dr.island_group, dl.locality_name
+HAVING SUM(f.dengue_cases) >= 3000
+ORDER BY dd.year_number, total_cases DESC;
+
+-- 5. Pivot: Year x Quarter cross-tab
+SELECT
+    dd.year_number AS year,
+    SUM(CASE WHEN dd.quarter_number = 1 THEN f.dengue_cases ELSE 0 END) AS Q1,
+    SUM(CASE WHEN dd.quarter_number = 2 THEN f.dengue_cases ELSE 0 END) AS Q2,
+    SUM(CASE WHEN dd.quarter_number = 3 THEN f.dengue_cases ELSE 0 END) AS Q3,
+    SUM(CASE WHEN dd.quarter_number = 4 THEN f.dengue_cases ELSE 0 END) AS Q4,
+    SUM(f.dengue_cases) AS total_cases
+FROM fact_dengue_surveillance f
+JOIN dim_date dd ON dd.date_key = f.date_key
+GROUP BY dd.year_number
+ORDER BY dd.year_number;
